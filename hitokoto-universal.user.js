@@ -3,10 +3,10 @@
 // @name:zh-CN   一言 · 全站通用版
 // @name:en      Hitokoto · Universal
 // @namespace    https://v1.hitokoto.cn
-// @version      2.4.0
-// @description  在任意网页顶部/底部显示一言（Hitokoto）随机句子。支持可视化设置面板、11种分类筛选、自动刷新、站点匹配（全站/白名单/黑名单）、外观自定义、SPA兼容。点击换句，右键打开设置。
-// @description:zh-CN  在任意网页顶部/底部显示一言（Hitokoto）随机句子。支持可视化设置面板、11种分类筛选、自动刷新、站点匹配（全站/白名单/黑名单）、外观自定义、SPA兼容。点击换句，右键打开设置。
-// @description:en  Display Hitokoto random quotes on any website. Features a visual settings panel, 11 categories, auto-refresh, site matching (all/whitelist/blacklist), appearance customization, and SPA compatibility. Click to refresh, right-click for settings.
+// @version      2.5.0
+// @description  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
+// @description:zh-CN  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
+// @description:en  Show random Hitokoto quotes on websites. Multi-category filters, author attribution, copy, themes, appearance preview, visit-only hiding, site rules, and keyboard-accessible controls.
 // @author       Hitokoto Universal
 // @license      MIT; https://opensource.org/licenses/MIT
 // @match        *://*/*
@@ -16,6 +16,7 @@
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_addValueChangeListener
+// @grant        GM_setClipboard
 // @connect      v1.hitokoto.cn
 // @run-at       document-idle
 // @noframes
@@ -31,7 +32,9 @@
      * ============================================================ */
     const DEFAULT_CONFIG = {
         enabled:        true,       // 总开关
-        category:       '',         // 分类筛选，留空=全部
+        schemaVersion:  2,
+        categories:     [],         // 分类集合，空数组=全部；载入时迁移旧 category
+        category:       '',         // 供旧版读取的单分类兼容字段
         refreshInterval: 30,        // 自动刷新间隔（秒），0=不刷新
         position:       'top',     // top | bottom
         fontSize:       15,        // 正文字号 px
@@ -42,6 +45,7 @@
         maxWidth:       90,        // 最大宽度 %
         showFrom:       true,      // 显示来源
         animation:      true,      // 开启切换动画
+        theme:          'system',  // system | light | dark
         zindex:         99999,     // 层级
         siteMode:       'all',     // all=全站 | whitelist=仅指定 | blacklist=排除指定
         siteList:       '',        // 域名列表，每行一个，支持通配符 *.example.com
@@ -74,12 +78,17 @@
     }
 
     function validateConfig(raw) {
-        const cfg = Object.assign({}, DEFAULT_CONFIG, { siteOverrides: {} });
+        const cfg = Object.assign({}, DEFAULT_CONFIG, { categories: [], siteOverrides: {} });
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return cfg;
         ['enabled', 'showFrom', 'animation'].forEach(function (key) {
             if (typeof raw[key] === 'boolean') cfg[key] = raw[key];
         });
-        if (typeof raw.category === 'string' && Object.hasOwn(CATEGORIES, raw.category)) cfg.category = raw.category;
+        const categories = Array.isArray(raw.categories) ? raw.categories : [raw.category];
+        cfg.categories = Array.from(new Set(categories.filter(function (key) {
+            return typeof key === 'string' && key !== '' && Object.hasOwn(CATEGORIES, key);
+        }))).sort();
+        cfg.category = cfg.categories[0] || '';
+        if (['system', 'light', 'dark'].indexOf(raw.theme) !== -1) cfg.theme = raw.theme;
         if (raw.position === 'top' || raw.position === 'bottom') cfg.position = raw.position;
         const limits = {
             refreshInterval: [0, 3600, true], fontSize: [8, 48, true], opacity: [0, 1, false],
@@ -116,6 +125,18 @@
         GM_setValue('hitokoto_config', cfg);
     }
     let CONFIG = loadConfig();
+    // 预览仅覆盖外观，不改变请求分类、开关或 GM 存储。
+    let appearancePreview = null;
+    let sessionHidden = false;
+    const systemTheme = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+
+    function effectiveAppearance() {
+        return Object.assign({}, CONFIG, appearancePreview);
+    }
+
+    function categoryKey(config) {
+        return (config || CONFIG).categories.join(',');
+    }
 
     /* ============================================================
      *  样式注入
@@ -127,6 +148,22 @@
             color: #333;
             color-scheme: light;
             direction: ltr;
+            --hito-panel-bg: #fff;
+            --hito-panel-text: #333;
+            --hito-border: #e5e7eb;
+            --hito-muted: #6b7280;
+            --hito-input-bg: #fff;
+            --hito-soft-bg: #f0f0f0;
+            --hito-accent: #316bd2;
+        }
+        :host([data-theme="dark"]) {
+            --hito-panel-bg: #20242c;
+            --hito-panel-text: #edf0f5;
+            --hito-border: #414854;
+            --hito-muted: #b4bdcb;
+            --hito-input-bg: #2c323c;
+            --hito-soft-bg: #343c48;
+            --hito-accent: #9bbfff;
         }
         *, *::before, *::after { box-sizing: border-box; }
         #hito-bar {
@@ -134,8 +171,10 @@
             left: 50%;
             transform: translateX(-50%);
             z-index: 1;
+            width: max-content;
             max-width: var(--hito-mw, 90%);
-            padding: 10px 24px;
+            padding: 10px 42px;
+            min-height: 44px;
             background: var(--hito-bg, rgba(0,0,0,0.55));
             backdrop-filter: blur(var(--hito-blur, 8px));
             -webkit-backdrop-filter: blur(var(--hito-blur, 8px));
@@ -145,7 +184,6 @@
             line-height: 1.6;
             text-align: center;
             box-shadow: 0 2px 12px rgba(0,0,0,0.3);
-            cursor: pointer;
             user-select: none;
             display: flex;
             align-items: center;
@@ -160,15 +198,68 @@
         #hito-bar .hito-text  { font-weight: 400; }
         #hito-bar .hito-from  { font-size: .8em; opacity: .6; }
         #hito-bar .hito-loading { opacity: .5; font-size: .9em; }
-        #hito-bar:hover       { opacity: 1 !important; }
+        #hito-bar:hover, #hito-bar:focus-within { opacity: 1 !important; }
+        #hito-quote {
+            appearance: none; border: 0; padding: 0; margin: 0; background: none;
+            color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+            max-width: 100%; overflow-wrap: anywhere;
+        }
+        #hito-content { display: flex; flex-direction: column; gap: 4px; }
+        #hito-more {
+            position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+            color: inherit; background: transparent; cursor: pointer; opacity: .65;
+            transition: opacity .15s, background .15s;
+        }
+        #hito-more:hover, #hito-more[aria-expanded="true"] { opacity: 1; background: rgba(255,255,255,.12); }
+        #hito-more svg { width: 18px; height: 18px; }
+        #hito-actions {
+            position: absolute; z-index: 1; width: min(176px, calc(100vw - 16px));
+            overflow-y: auto; padding: 5px; border: 1px solid var(--hito-border); border-radius: 12px;
+            background: var(--hito-panel-bg); color: var(--hito-panel-text); text-align: left;
+            box-shadow: 0 6px 24px rgba(0,0,0,.18);
+        }
+        #hito-actions[hidden] { display: none !important; }
+        #hito-actions button {
+            display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px;
+            font: 13px/1.5 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+            color: inherit; background: none; border: 0; border-radius: 7px;
+            padding: 8px 10px; text-align: left; cursor: pointer;
+        }
+        #hito-actions button:hover { background: var(--hito-soft-bg); }
+        #hito-actions button:disabled { opacity: .45; cursor: default; background: none; }
+        #hito-actions svg { width: 16px; height: 16px; flex-shrink: 0; }
+        #hito-bar.hito-menu-open { opacity: 1 !important; animation: none; }
+        #hito-feedback { font-size: 12px; max-width: 100%; }
+        #hito-feedback:empty { display: none; }
+        button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+            outline: 2px solid var(--hito-accent); outline-offset: 3px;
+        }
+        #hito-bar button:focus-visible { outline-color: #fff; }
+        #hito-actions button:focus-visible { outline-color: var(--hito-accent); outline-offset: -2px; }
         #hito-bar.hito-fade   { animation: hitoFade .4s ease; }
         @keyframes hitoFade {
             from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
             to   { opacity: var(--hito-op, .9); transform: translateX(-50%) translateY(0); }
         }
         @media (max-width: 768px) {
-            #hito-bar { padding: 8px 16px; }
+            #hito-bar { padding: 8px 40px; }
         }
+        @media (hover: hover) and (pointer: fine) {
+            #hito-more { opacity: 0; pointer-events: none; }
+            #hito-bar:hover #hito-more, #hito-bar:focus-within #hito-more,
+            #hito-bar.hito-menu-open #hito-more { opacity: .8; pointer-events: auto; }
+        }
+        @media (pointer: coarse) {
+            #hito-bar { min-height: 52px; padding-left: 46px; padding-right: 46px; }
+            #hito-more { width: 44px; height: 44px; right: 1px; }
+            #hito-actions button { min-height: 44px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
+        @media print { #hito-bar, #hito-settings-overlay { display: none !important; } }
 
         /* ---- 设置面板 ---- */
         #hito-settings-overlay {
@@ -181,53 +272,55 @@
         #hito-settings-overlay.hito-show { opacity: 1; pointer-events: auto; }
         #hito-settings-panel {
             width: 440px; max-width: 92vw; max-height: 85vh; overflow-y: auto;
-            background: #fff; border-radius: 16px;
+            background: var(--hito-panel-bg); border-radius: 16px;
             box-shadow: 0 8px 40px rgba(0,0,0,.25);
             font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-            color: #333; transform: scale(.92); transition: transform .2s;
+            color: var(--hito-panel-text); transform: scale(.92); transition: transform .2s;
         }
         #hito-settings-overlay.hito-show #hito-settings-panel { transform: scale(1); }
         #hito-settings-panel .hito-sp-header {
             padding: 18px 24px; font-size: 18px; font-weight: 600;
-            border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center;
+            border-bottom: 1px solid var(--hito-border); display: flex; justify-content: space-between; align-items: center;
         }
-        #hito-settings-panel .hito-sp-close { cursor: pointer; font-size: 22px; color: #999; line-height: 1; border: 0; background: none; }
-        #hito-settings-panel .hito-sp-close:hover { color: #333; }
+        #hito-settings-panel .hito-sp-close { cursor: pointer; font-size: 22px; color: var(--hito-muted); line-height: 1; border: 0; background: none; padding: 6px; }
+        #hito-settings-panel .hito-sp-close:hover { color: var(--hito-panel-text); }
         #hito-settings-panel .hito-sp-body { padding: 16px 24px; }
         #hito-settings-panel .hito-sp-row {
             display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 0; border-bottom: 1px solid #f5f5f5; gap: 12px;
+            padding: 10px 0; border-bottom: 1px solid var(--hito-border); gap: 12px;
         }
         #hito-settings-panel .hito-sp-row:last-child { border-bottom: none; }
         #hito-settings-panel .hito-sp-label { font-size: 14px; flex-shrink: 0; }
-        #hito-settings-panel .hito-sp-hint  { font-size: 12px; color: #999; margin-top: 2px; }
-        #hito-settings-panel .hito-sp-control { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+        #hito-settings-panel .hito-sp-hint  { font-size: 12px; color: var(--hito-muted); margin-top: 2px; }
+        #hito-settings-panel .hito-sp-control { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
         #hito-settings-panel select,
         #hito-settings-panel input[type="number"],
         #hito-settings-panel input[type="text"] {
-            padding: 5px 10px; border: 1px solid #ddd; border-radius: 6px;
-            font-size: 13px; width: 140px; text-align: right;
+            padding: 5px 10px; border: 1px solid var(--hito-border); border-radius: 6px;
+            font-size: 13px; width: 140px; max-width: 100%; text-align: right;
+            background: var(--hito-input-bg); color: var(--hito-panel-text);
         }
-        #hito-settings-panel input[type="range"] { width: 140px; }
-        #hito-settings-panel input[type="color"] { width: 44px; height: 28px; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; }
+        #hito-settings-panel input[type="range"] { width: 140px; min-width: 0; accent-color: var(--hito-accent); }
+        #hito-settings-panel input[type="color"] { width: 44px; height: 28px; border: 1px solid var(--hito-border); border-radius: 6px; cursor: pointer; background: var(--hito-input-bg); }
         #hito-settings-panel input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
         #hito-settings-panel textarea {
             width: 100%; min-height: 80px; padding: 8px 10px;
-            border: 1px solid #ddd; border-radius: 6px; font-size: 13px;
+            border: 1px solid var(--hito-border); border-radius: 6px; font-size: 13px;
+            background: var(--hito-input-bg); color: var(--hito-panel-text);
             font-family: "Consolas", "Monaco", monospace; resize: vertical;
             line-height: 1.5; box-sizing: border-box;
         }
-        #hito-settings-panel textarea:focus { outline: none; border-color: #4f8cf0; }
+        #hito-settings-panel textarea:focus { border-color: var(--hito-accent); }
         #hito-settings-panel .hito-sp-section {
             margin-top: 16px; padding-top: 12px;
-            border-top: 2px solid #f0f0f0;
+            border-top: 2px solid var(--hito-border);
         }
         #hito-settings-panel .hito-sp-section-title {
-            font-size: 14px; font-weight: 600; color: #4f8cf0;
+            font-size: 14px; font-weight: 600; color: var(--hito-accent);
             margin-bottom: 4px; display: flex; align-items: center; gap: 6px;
         }
         #hito-settings-panel .hito-sp-row-block {
-            display: block; padding: 10px 0; border-bottom: 1px solid #f5f5f5;
+            display: block; padding: 10px 0; border-bottom: 1px solid var(--hito-border);
         }
         #hito-settings-panel .hito-sp-row-block .hito-sp-label { margin-bottom: 6px; }
         #hito-settings-panel .hito-sp-row-block .hito-sp-control { justify-content: flex-start; margin-top: 8px; }
@@ -238,8 +331,8 @@
         #hito-settings-panel .hito-sp-status-on  { background: #e8f5e9; color: #2e7d32; }
         #hito-settings-panel .hito-sp-status-off { background: #fbe9e7; color: #c62828; }
         #hito-settings-panel .hito-sp-footer {
-            padding: 14px 24px; border-top: 1px solid #eee;
-            display: flex; justify-content: flex-end; gap: 10px;
+            padding: 14px 24px; border-top: 1px solid var(--hito-border);
+            display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;
         }
         #hito-settings-panel .hito-btn {
             padding: 8px 20px; border-radius: 8px; font-size: 14px;
@@ -247,10 +340,16 @@
         }
         #hito-settings-panel .hito-btn:hover { opacity: .85; }
         #hito-settings-panel .hito-btn-primary { background: #4f8cf0; color: #fff; }
-        #hito-settings-panel .hito-btn-reset   { background: #f0f0f0; color: #666; }
+        #hito-settings-panel .hito-btn-reset   { background: var(--hito-soft-bg); color: var(--hito-panel-text); }
+        #hito-settings-panel button:disabled { opacity: .5; cursor: default; }
         #hito-settings-panel .hito-value-tag {
-            font-size: 12px; color: #888; min-width: 38px; text-align: right;
+            font-size: 12px; color: var(--hito-muted); min-width: 38px; text-align: right;
         }
+        #hito-cfg-categories { border: 0; padding: 0; margin: 0; min-width: 0; }
+        #hito-cfg-categories legend { padding: 0; margin-bottom: 6px; }
+        .hito-categories { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+        .hito-category { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--hito-border); border-radius: 14px; font-size: 12px; cursor: pointer; }
+        #hito-settings-panel .hito-category input { width: 15px; height: 15px; margin: 0; accent-color: var(--hito-accent); }
     `;
 
     let hostElement = null;
@@ -276,12 +375,21 @@
             shadowRoot.appendChild(style);
         }
         hostElement.style.setProperty('z-index', String(CONFIG.zindex), 'important');
+        applyTheme();
         if (hostElement.parentNode !== document.documentElement) document.documentElement.appendChild(hostElement);
         return shadowRoot;
     }
 
     function getUIElement(id) {
         return shadowRoot ? shadowRoot.getElementById(id) : null;
+    }
+
+    function applyTheme() {
+        if (!hostElement) return;
+        const theme = effectiveAppearance().theme;
+        const dark = theme === 'dark' || (theme === 'system' && systemTheme && systemTheme.matches);
+        hostElement.dataset.theme = dark ? 'dark' : 'light';
+        hostElement.style.setProperty('color-scheme', dark ? 'dark' : 'light', 'important');
     }
 
     /* ============================================================
@@ -335,19 +443,23 @@
     }
 
     function applyVars() {
+        const appearance = effectiveAppearance();
+        applyTheme();
         if (hostElement) hostElement.style.setProperty('z-index', String(CONFIG.zindex), 'important');
         const bar = getUIElement('hito-bar');
         if (!bar) return;
-        bar.style.setProperty('--hito-bg', CONFIG.background);
-        bar.style.setProperty('--hito-blur', CONFIG.blur + 'px');
-        bar.style.setProperty('--hito-fs', CONFIG.fontSize + 'px');
-        bar.style.setProperty('--hito-mw', CONFIG.maxWidth + '%');
-        bar.style.setProperty('--hito-mx', CONFIG.marginX + 'px');
-        bar.style.setProperty('--hito-op', CONFIG.opacity);
-        bar.style.opacity = CONFIG.opacity;
-        bar.className = 'hito-' + CONFIG.position;
-        if (CONFIG.animation) bar.classList.add('hito-fade');
+        bar.style.setProperty('--hito-bg', appearance.background);
+        bar.style.setProperty('--hito-blur', appearance.blur + 'px');
+        bar.style.setProperty('--hito-fs', appearance.fontSize + 'px');
+        bar.style.setProperty('--hito-mw', appearance.maxWidth + '%');
+        bar.style.setProperty('--hito-mx', appearance.marginX + 'px');
+        bar.style.setProperty('--hito-op', appearance.opacity);
+        bar.style.opacity = appearance.opacity;
+        bar.classList.toggle('hito-top', appearance.position === 'top');
+        bar.classList.toggle('hito-bottom', appearance.position === 'bottom');
+        bar.classList.toggle('hito-fade', appearance.animation);
         bar.style.display = document.fullscreenElement ? 'none' : 'flex';
+        positionActions();
     }
 
     /* ============================================================
@@ -359,12 +471,25 @@
     let lastQuote = null;
     let lastQuoteCategory = '';
     let retryAfter = 0;
+    let nextRequestAt = 0;
+    let backoffUntil = 0;
+    let failureCount = 0;
+    let pendingInitialFetch = false;
+    let lastError = '';
+    let lastAttemptCategory = '';
 
     function canFetch() {
-        return CONFIG.enabled && isSiteAllowed() && !document.hidden && !document.fullscreenElement;
+        return CONFIG.enabled && isSiteAllowed() && !sessionHidden && !document.hidden && !document.fullscreenElement;
+    }
+
+    function clearRefreshTimer() {
+        if (refreshTimer !== null) clearTimeout(refreshTimer);
+        refreshTimer = null;
     }
 
     function cancelRequest() {
+        clearRefreshTimer();
+        pendingInitialFetch = false;
         requestGeneration++;
         const request = activeRequest;
         activeRequest = null;
@@ -374,52 +499,142 @@
         if (request && request.handle && typeof request.handle.abort === 'function') request.handle.abort();
     }
 
-    function renderQuote(bar) {
-        if (!lastQuote || !bar) return;
-        let html = '<span class="hito-text">' + escapeHtml(lastQuote.hitokoto) + '</span>';
-        if (CONFIG.showFrom && lastQuote.from) html += '<span class="hito-from">—— ' + escapeHtml(lastQuote.from) + '</span>';
-        bar.innerHTML = html;
+    function formatAttribution(quote) {
+        const author = quote.from_who || '';
+        const work = quote.from || '';
+        if (author && author === work) return '—— ' + author;
+        const title = work ? (/^《.*》$/.test(work) ? work : '《' + work + '》') : '';
+        return author || title ? '—— ' + author + title : '';
     }
 
-    function fetchHitokoto() {
+    function setFeedback(message) {
+        const feedback = getUIElement('hito-feedback');
+        if (feedback) feedback.textContent = message;
+        positionActions();
+    }
+
+    function setQuoteMessage(message) {
+        const content = getUIElement('hito-content');
+        if (content) content.textContent = message;
+    }
+
+    function renderQuote(bar) {
+        if (!lastQuote || !bar) return;
+        const content = bar.querySelector('#hito-content');
+        if (!content) return;
+        const text = document.createElement('span');
+        text.className = 'hito-text';
+        text.textContent = lastQuote.hitokoto;
+        content.replaceChildren(text);
+        const attribution = formatAttribution(lastQuote);
+        if (effectiveAppearance().showFrom && attribution) {
+            const from = document.createElement('span');
+            from.className = 'hito-from';
+            from.textContent = attribution;
+            content.appendChild(from);
+        }
+        const copy = getUIElement('hito-copy');
+        if (copy) copy.disabled = false;
+        positionActions();
+    }
+
+    async function copyQuote() {
+        if (!lastQuote) return;
+        const attribution = formatAttribution(lastQuote);
+        const text = lastQuote.hitokoto + (attribution ? '\n' + attribution : '');
+        try {
+            setFeedback('正在复制…');
+            if (typeof GM_setClipboard === 'function') {
+                await new Promise(function (resolve, reject) {
+                    let settled = false;
+                    const finish = function (error) {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        if (error) reject(error); else resolve();
+                    };
+                    const timer = setTimeout(function () { finish(new Error('Clipboard confirmation timed out')); }, 3000);
+                    try {
+                        const result = GM_setClipboard(text, 'text', function () { finish(); });
+                        if (result && typeof result.then === 'function') result.then(function () { finish(); }, finish);
+                    } catch (error) { finish(error); }
+                });
+            }
+            else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') await navigator.clipboard.writeText(text);
+            else throw new Error('Clipboard unavailable');
+            setFeedback('已复制正文与出处');
+        } catch (e) {
+            setFeedback('复制失败，请检查脚本剪贴板权限');
+        }
+    }
+
+    function fetchHitokoto(reason) {
+        reason = typeof reason === 'string' ? reason : 'initial';
         if (!canFetch() || activeRequest) return;
         const bar = ensureBar();
         if (!bar) return;
-        if (Date.now() < retryAfter) {
-            const message = '请求过于频繁，请 ' + Math.ceil((retryAfter - Date.now()) / 1000) + ' 秒后重试';
-            if (!lastQuote) bar.innerHTML = '<span class="hito-text">' + message + '</span>';
+        const now = Date.now();
+        const allowedAt = Math.max(nextRequestAt, retryAfter, backoffUntil);
+        if (now < allowedAt) {
+            const message = '请 ' + Math.ceil((allowedAt - now) / 1000) + ' 秒后重试';
+            if (!lastQuote) {
+                setQuoteMessage(lastError || message);
+                if (lastError) setFeedback(message);
+            }
+            else if (reason === 'manual') setFeedback(message);
             bar.title = message;
+            // 首次展示或切换分类的请求可延后执行；0 间隔不会自动重试已经失败的请求。
+            if (reason === 'initial' && !lastQuote && !lastError) pendingInitialFetch = true;
+            setupTimer();
             return;
         }
+        clearRefreshTimer();
+        pendingInitialFetch = false;
+        nextRequestAt = now + 1000;
+        setFeedback('');
         bar.setAttribute('aria-busy', 'true');
-        const category = CONFIG.category;
-        const cat = category ? '?c=' + encodeURIComponent(category) : '';
-        const url = 'https://v1.hitokoto.cn/' + cat + (cat ? '&' : '?') + 'encode=json';
+        const category = categoryKey();
+        lastAttemptCategory = category;
+        lastError = '';
+        if (!lastQuote) setQuoteMessage('一言加载中...');
+        const query = CONFIG.categories.map(function (key) { return 'c=' + encodeURIComponent(key); });
+        query.push('encode=json');
+        const url = 'https://v1.hitokoto.cn/?' + query.join('&');
         const generation = ++requestGeneration;
         const request = { handle: null, category: category };
         activeRequest = request;
 
-        function finish(error, quote) {
+        function finish(error, quote, rateLimited) {
             if (generation !== requestGeneration || activeRequest !== request) return;
             activeRequest = null;
             bar.removeAttribute('aria-busy');
-            if (!canFetch() || category !== CONFIG.category) return;
+            if (!canFetch() || category !== categoryKey()) return;
             if (quote) {
                 lastQuote = quote;
                 lastQuoteCategory = category;
                 retryAfter = 0;
+                backoffUntil = 0;
+                failureCount = 0;
                 renderQuote(bar);
-                bar.title = '点击换句，右键打开设置';
-                if (CONFIG.animation) {
+                bar.title = '点击正文换句，右键打开设置；更多操作见 ⋯';
+                if (effectiveAppearance().animation) {
                     bar.classList.remove('hito-fade');
                     void bar.offsetWidth;
                     bar.classList.add('hito-fade');
                 }
             } else {
+                lastError = error;
                 // 已有句子时保留内容；首屏失败则显示可重试提示。
-                if (!lastQuote) bar.innerHTML = '<span class="hito-text">' + escapeHtml(error) + '</span>';
+                if (!rateLimited) {
+                    failureCount++;
+                    const base = 2000 * Math.pow(2, Math.min(failureCount - 1, 5));
+                    backoffUntil = Date.now() + Math.min(60000, Math.round(base * (0.85 + Math.random() * 0.3)));
+                }
+                if (!lastQuote) setQuoteMessage(error);
+                else setFeedback(error);
                 bar.title = error;
             }
+            setupTimer();
         }
 
         try {
@@ -435,7 +650,7 @@
                         const value = header ? header[1].trim() : '';
                         const seconds = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
                         retryAfter = Date.now() + Math.max(1000, Number.isFinite(seconds) ? seconds : 60000);
-                        finish('请求过于频繁，请稍后重试');
+                        finish('请求过于频繁，请稍后重试', null, true);
                         return;
                     }
                     if (res.status < 200 || res.status >= 300) {
@@ -445,7 +660,13 @@
                     try {
                         const d = JSON.parse(res.responseText);
                         if (!d || typeof d.hitokoto !== 'string' || !d.hitokoto.trim()) throw new Error('Invalid quote');
-                        finish(null, { hitokoto: d.hitokoto, from: typeof d.from === 'string' ? d.from : '' });
+                        finish(null, {
+                            hitokoto: d.hitokoto.trim(),
+                            from: typeof d.from === 'string' ? d.from.trim() : '',
+                            from_who: typeof d.from_who === 'string' ? d.from_who.trim() : '',
+                            uuid: typeof d.uuid === 'string' ? d.uuid : '',
+                            type: typeof d.type === 'string' && Object.hasOwn(CATEGORIES, d.type) ? d.type : '',
+                        });
                     } catch (e) {
                         finish('解析失败，点击重试');
                     }
@@ -464,15 +685,97 @@
     }
 
     function setupTimer() {
-        if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
-        if (canFetch() && CONFIG.refreshInterval > 0) {
-            refreshTimer = setInterval(fetchHitokoto, CONFIG.refreshInterval * 1000);
-        }
+        clearRefreshTimer();
+        if (!canFetch() || activeRequest || (!pendingInitialFetch && CONFIG.refreshInterval === 0)) return;
+        const gate = Math.max(0, nextRequestAt, retryAfter, backoffUntil) - Date.now();
+        const delay = Math.max(pendingInitialFetch ? 0 : CONFIG.refreshInterval * 1000, gate);
+        refreshTimer = setTimeout(function () {
+            refreshTimer = null;
+            fetchHitokoto(pendingInitialFetch ? 'initial' : 'timer');
+        }, Math.min(2147483647, delay));
     }
 
     /* ============================================================
      *  创建浮动条
      * ============================================================ */
+    let actionDismiss = null;
+
+    function positionActions() {
+        const menu = getUIElement('hito-actions');
+        const bar = getUIElement('hito-bar');
+        if (!bar || !menu || menu.hidden) return;
+        const width = document.documentElement.clientWidth;
+        const height = window.innerHeight;
+        menu.style.maxHeight = Math.max(0, height - 16) + 'px';
+        const rect = bar.getBoundingClientRect();
+        const menuWidth = menu.offsetWidth;
+        const menuHeight = menu.offsetHeight;
+        const below = rect.bottom + 8;
+        const above = rect.top - menuHeight - 8;
+        let top = bar.classList.contains('hito-bottom') ? above : below;
+        if (top < 8 && below + menuHeight <= height - 8) top = below;
+        else if (top + menuHeight > height - 8 && above >= 8) top = above;
+        top = Math.max(8, Math.min(top, height - menuHeight - 8));
+        const left = Math.max(8, Math.min(rect.right - menuWidth, width - menuWidth - 8));
+        menu.style.left = (left - rect.left) + 'px';
+        menu.style.top = (top - rect.top) + 'px';
+    }
+
+    function closeActions(restoreFocus) {
+        const menu = getUIElement('hito-actions');
+        if (!menu || menu.hidden) return;
+        menu.hidden = true;
+        getUIElement('hito-bar').classList.remove('hito-menu-open');
+        const more = getUIElement('hito-more');
+        more.setAttribute('aria-expanded', 'false');
+        if (actionDismiss) actionDismiss();
+        actionDismiss = null;
+        if (restoreFocus) more.focus();
+    }
+
+    function openActions(focusItem, last) {
+        const bar = getUIElement('hito-bar');
+        const menu = getUIElement('hito-actions');
+        if (!bar || !menu) return;
+        const items = function () { return Array.from(menu.querySelectorAll('button:not(:disabled)')); };
+        if (menu.hidden) {
+            menu.hidden = false;
+            bar.classList.remove('hito-fade');
+            bar.classList.add('hito-menu-open');
+            getUIElement('hito-more').setAttribute('aria-expanded', 'true');
+            const outside = function (e) {
+                if (e.composedPath().indexOf(bar) === -1) closeActions(false);
+            };
+            const keydown = function (e) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeActions(true);
+                } else if (menu.contains(shadowRoot.activeElement) && ['ArrowDown', 'ArrowUp', 'Home', 'End'].indexOf(e.key) !== -1) {
+                    e.preventDefault();
+                    const buttons = items();
+                    const index = buttons.indexOf(shadowRoot.activeElement);
+                    const next = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
+                        (index + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+                    buttons[next].focus();
+                }
+            };
+            document.addEventListener('pointerdown', outside, true);
+            document.addEventListener('keydown', keydown);
+            window.addEventListener('resize', positionActions);
+            actionDismiss = function () {
+                document.removeEventListener('pointerdown', outside, true);
+                document.removeEventListener('keydown', keydown);
+                window.removeEventListener('resize', positionActions);
+            };
+        }
+        positionActions();
+        if (focusItem) {
+            const buttons = items();
+            buttons[last ? buttons.length - 1 : 0].focus();
+        }
+    }
+
     function ensureBar() {
         const root = getShadowRoot();
         if (!root) return null;
@@ -481,13 +784,45 @@
 
         bar = document.createElement('div');
         bar.id = 'hito-bar';
-        bar.innerHTML = '<span class="hito-loading">一言加载中...</span>';
-        bar.title = '点击换句，右键打开设置';
+        bar.innerHTML = '<button type="button" id="hito-quote" aria-label="换一句" aria-describedby="hito-content">' +
+            '<span id="hito-content"><span class="hito-loading">一言加载中...</span></span></button>' +
+            '<button type="button" id="hito-more" aria-label="更多一言操作" title="更多操作" aria-expanded="false" aria-controls="hito-actions">' +
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg></button>' +
+            '<div id="hito-actions" role="group" aria-label="一言操作" hidden>' +
+            '<button type="button" id="hito-copy" disabled aria-label="复制正文与出处"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>复制</button>' +
+            '<button type="button" id="hito-settings" aria-label="打开一言设置"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--hito-panel-bg)"/><circle cx="15" cy="17" r="3" fill="var(--hito-panel-bg)"/></svg>设置</button>' +
+            '<button type="button" id="hito-hide" aria-label="本次访问隐藏一言"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.8 5.3A12 12 0 0 1 12 5c5 0 9 7 9 7a20 20 0 0 1-3 3.8M6.2 6.2C4.2 8 3 12 3 12s4 7 9 7a11 11 0 0 0 5-1.4"/></svg>本次隐藏</button></div>' +
+            '<span id="hito-feedback" role="status" aria-live="polite"></span>';
+        bar.title = '点击正文换句，右键打开设置；更多操作见 ⋯';
         root.appendChild(bar);
         renderQuote(bar);
 
-        bar.addEventListener('click', function () {
-            fetchHitokoto();
+        getUIElement('hito-quote').addEventListener('click', function () {
+            closeActions(false);
+            fetchHitokoto('manual');
+        });
+        getUIElement('hito-more').addEventListener('click', function (e) {
+            if (getUIElement('hito-actions').hidden) openActions(e.detail === 0);
+            else closeActions(false);
+        });
+        getUIElement('hito-more').addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopPropagation();
+                openActions(true, e.key === 'ArrowUp');
+            }
+        });
+        bar.addEventListener('focusout', function (e) {
+            if (!bar.contains(e.relatedTarget)) closeActions(false);
+        });
+        getUIElement('hito-copy').addEventListener('click', function () {
+            closeActions(true);
+            copyQuote();
+        });
+        getUIElement('hito-settings').addEventListener('click', openSettings);
+        getUIElement('hito-hide').addEventListener('click', function () {
+            sessionHidden = true;
+            applyConfigChange();
         });
         bar.addEventListener('contextmenu', function (e) {
             e.preventDefault();
@@ -499,6 +834,7 @@
     }
 
     function removeBar() {
+        closeActions(false);
         const bar = getUIElement('hito-bar');
         if (bar) bar.remove();
     }
@@ -510,7 +846,7 @@
     function setupSPAWatcher() {
         if (spaObserver || !document.documentElement || typeof MutationObserver === 'undefined') return;
         spaObserver = new MutationObserver(function () {
-            if (CONFIG.enabled && isSiteAllowed() && hostElement && hostElement.parentNode !== document.documentElement) {
+            if (CONFIG.enabled && isSiteAllowed() && !sessionHidden && hostElement && hostElement.parentNode !== document.documentElement) {
                 ensureBar();
                 if (!lastQuote) fetchHitokoto();
             }
@@ -523,6 +859,7 @@
      * ============================================================ */
     let settingsKeydown = null;
     let settingsStatusPreview = null;
+    let settingsAppearancePreview = null;
     let focusBeforeSettings = null;
 
     function closeSettings() {
@@ -531,11 +868,23 @@
         if (settingsKeydown) document.removeEventListener('keydown', settingsKeydown);
         settingsKeydown = null;
         settingsStatusPreview = null;
+        settingsAppearancePreview = null;
+        appearancePreview = null;
+        // 无远程监听或通知尚未送达时，取消也应恢复到最新持久配置。
+        const latest = loadConfig();
+        const changed = JSON.stringify(latest) !== JSON.stringify(CONFIG);
+        CONFIG = latest;
+        if (changed) applyConfigChange();
+        else {
+            applyVars();
+            renderQuote(getUIElement('hito-bar'));
+        }
         if (focusBeforeSettings && focusBeforeSettings.isConnected && typeof focusBeforeSettings.focus === 'function') focusBeforeSettings.focus();
         focusBeforeSettings = null;
     }
 
     function openSettings() {
+        closeActions(true);
         const root = getShadowRoot();
         if (!root) return;
         let overlay = getUIElement('hito-settings-overlay');
@@ -547,9 +896,12 @@
         overlay = document.createElement('div');
         overlay.id = 'hito-settings-overlay';
 
-        let catOptions = '';
+        let catOptions = '<label class="hito-category"><input type="checkbox" id="hito-category-all"' +
+            (CONFIG.categories.length === 0 ? ' checked' : '') + '>全部</label>';
         for (const k in CATEGORIES) {
-            catOptions += '<option value="' + k + '"' + (CONFIG.category === k ? ' selected' : '') + '>' + CATEGORIES[k] + '</option>';
+            if (!k) continue;
+            catOptions += '<label class="hito-category"><input type="checkbox" id="hito-category-' + k + '" data-category="' + k + '"' +
+                (CONFIG.categories.indexOf(k) !== -1 ? ' checked' : '') + '>' + CATEGORIES[k] + '</label>';
         }
 
         let bgColor = '#000000';
@@ -573,9 +925,10 @@
                 </div>
                 <div class="hito-sp-body">
                     <div class="hito-sp-hint" id="hito-sync-notice" role="status"></div>
+                    <div class="hito-sp-hint">外观修改即时预览；取消或关闭不保存。总开关和站点规则保存后生效。</div>
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">启用一言</div>
+                            <label class="hito-sp-label" for="hito-cfg-enabled">启用一言</label>
                             <div class="hito-sp-hint">关闭后不再显示</div>
                         </div>
                         <div class="hito-sp-control">
@@ -583,19 +936,17 @@
                         </div>
                     </div>
 
-                    <div class="hito-sp-row">
-                        <div>
-                            <div class="hito-sp-label">句子分类</div>
-                            <div class="hito-sp-hint">选择感兴趣的类型</div>
-                        </div>
-                        <div class="hito-sp-control">
-                            <select id="hito-cfg-category">${catOptions}</select>
-                        </div>
+                    <div class="hito-sp-row-block">
+                        <fieldset id="hito-cfg-categories" aria-describedby="hito-category-hint">
+                            <legend class="hito-sp-label">句子分类</legend>
+                            <div class="hito-sp-hint" id="hito-category-hint">可选择多个；全部或不勾选表示不限分类。</div>
+                            <div class="hito-categories">${catOptions}</div>
+                        </fieldset>
                     </div>
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">自动刷新</div>
+                            <label class="hito-sp-label" for="hito-cfg-refresh">自动刷新</label>
                             <div class="hito-sp-hint">0 = 不自动刷新</div>
                         </div>
                         <div class="hito-sp-control">
@@ -605,7 +956,7 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">显示位置</div>
+                            <label class="hito-sp-label" for="hito-cfg-position">显示位置</label>
                         </div>
                         <div class="hito-sp-control">
                             <select id="hito-cfg-position">
@@ -616,8 +967,19 @@
                     </div>
 
                     <div class="hito-sp-row">
+                        <label class="hito-sp-label" for="hito-cfg-theme">界面主题</label>
+                        <div class="hito-sp-control">
+                            <select id="hito-cfg-theme">
+                                <option value="system" ${CONFIG.theme==='system'?'selected':''}>跟随系统</option>
+                                <option value="light" ${CONFIG.theme==='light'?'selected':''}>浅色</option>
+                                <option value="dark" ${CONFIG.theme==='dark'?'selected':''}>深色</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">字号</div>
+                            <label class="hito-sp-label" for="hito-cfg-fontSize">字号</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="range" id="hito-cfg-fontSize" min="8" max="48" value="${CONFIG.fontSize}">
@@ -627,7 +989,7 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">透明度</div>
+                            <label class="hito-sp-label" for="hito-cfg-opacity">透明度</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="range" id="hito-cfg-opacity" min="0" max="1" step="0.05" value="${CONFIG.opacity}">
@@ -637,18 +999,18 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">背景色</div>
+                            <label class="hito-sp-label" for="hito-cfg-bgColor">背景色</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="color" id="hito-cfg-bgColor" value="${bgColor}">
-                            <input type="range" id="hito-cfg-bgAlpha" min="0" max="1" step="0.05" value="${bgAlpha}" style="width:80px">
+                            <input type="range" id="hito-cfg-bgAlpha" aria-label="背景透明度" min="0" max="1" step="0.05" value="${bgAlpha}" style="width:80px">
                             <span class="hito-value-tag" id="hito-val-bgAlpha">${bgAlpha}</span>
                         </div>
                     </div>
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">毛玻璃模糊</div>
+                            <label class="hito-sp-label" for="hito-cfg-blur">毛玻璃模糊</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="range" id="hito-cfg-blur" min="0" max="40" step="0.1" value="${CONFIG.blur}">
@@ -658,7 +1020,7 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">边距</div>
+                            <label class="hito-sp-label" for="hito-cfg-marginX">边距</label>
                             <div class="hito-sp-hint">距上/下边缘</div>
                         </div>
                         <div class="hito-sp-control">
@@ -668,7 +1030,7 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">最大宽度</div>
+                            <label class="hito-sp-label" for="hito-cfg-maxWidth">最大宽度</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="range" id="hito-cfg-maxWidth" min="20" max="100" step="0.1" value="${CONFIG.maxWidth}">
@@ -679,8 +1041,8 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">显示来源</div>
-                            <div class="hito-sp-hint">「—— 某作品」</div>
+                            <label class="hito-sp-label" for="hito-cfg-showFrom">显示来源</label>
+                            <div class="hito-sp-hint">作者及作品；复制时始终保留出处</div>
                         </div>
                         <div class="hito-sp-control">
                             <input type="checkbox" id="hito-cfg-showFrom" ${CONFIG.showFrom ? 'checked' : ''}>
@@ -689,7 +1051,7 @@
 
                     <div class="hito-sp-row">
                         <div>
-                            <div class="hito-sp-label">切换动画</div>
+                            <label class="hito-sp-label" for="hito-cfg-animation">切换动画</label>
                         </div>
                         <div class="hito-sp-control">
                             <input type="checkbox" id="hito-cfg-animation" ${CONFIG.animation ? 'checked' : ''}>
@@ -701,7 +1063,7 @@
                         <div class="hito-sp-section-title">🌐 站点匹配</div>
                         <div class="hito-sp-row" style="border-bottom:none">
                             <div>
-                                <div class="hito-sp-label">当前站点状态</div>
+                                <div class="hito-sp-label">当前站点规则</div>
                                 <div class="hito-sp-hint">${escapeHtml(getCurrentHost()) || '未知'}</div>
                             </div>
                             <div class="hito-sp-control">
@@ -719,7 +1081,7 @@
                         </div>
 
                         <div class="hito-sp-row-block">
-                            <div class="hito-sp-label">匹配模式</div>
+                            <label class="hito-sp-label" for="hito-cfg-siteMode">匹配模式</label>
                             <div class="hito-sp-hint" style="margin-bottom:8px">
                                 全站通用=所有网站显示<br>
                                 仅指定站点=只列表中网站显示<br>
@@ -735,7 +1097,7 @@
                         </div>
 
                         <div class="hito-sp-row-block">
-                            <div class="hito-sp-label">域名列表</div>
+                            <label class="hito-sp-label" for="hito-cfg-siteList">域名列表</label>
                             <div class="hito-sp-hint" style="margin-bottom:8px">
                                 每行一个域名，支持通配符 *<br>
                                 示例：google.com / *.google.com / github.com
@@ -754,6 +1116,7 @@
                 </div>
                 <div class="hito-sp-footer">
                     <button class="hito-btn hito-btn-reset" id="hito-btn-reset">恢复默认</button>
+                    <button class="hito-btn hito-btn-reset" id="hito-btn-cancel">取消</button>
                     <button class="hito-btn hito-btn-primary" id="hito-btn-save">保存</button>
                 </div>
             </div>
@@ -765,7 +1128,7 @@
             getUIElement('hito-settings-panel').focus();
         });
 
-        // ---- 实时预览：range 拖动时更新数值标签 ----
+        // ---- 数值标签与外观预览 ----
         const liveMap = {
             fontSize:  { suffix: 'px' },
             opacity:   { suffix: ''   },
@@ -785,6 +1148,18 @@
 
         // ---- 关闭按钮 ----
         getUIElement('hito-sp-close').addEventListener('click', closeSettings);
+        getUIElement('hito-btn-cancel').addEventListener('click', closeSettings);
+        const categoryInputs = Array.from(overlay.querySelectorAll('[data-category]'));
+        const allCategories = getUIElement('hito-category-all');
+        allCategories.addEventListener('change', function () {
+            if (allCategories.checked) categoryInputs.forEach(function (input) { input.checked = false; });
+            allCategories.checked = categoryInputs.every(function (input) { return !input.checked; });
+        });
+        categoryInputs.forEach(function (input) {
+            input.addEventListener('change', function () {
+                allCategories.checked = categoryInputs.every(function (item) { return !item.checked; });
+            });
+        });
         // 用 mousedown 代替 click：只有鼠标直接按下在遮罩背景上才关闭，
         // 避免在面板内拖选文字时松开到遮罩上导致误关
         overlay.addEventListener('mousedown', function (e) {
@@ -796,7 +1171,7 @@
                 e.preventDefault();
                 closeSettings();
             } else if (e.key === 'Tab') {
-                const controls = Array.from(overlay.querySelectorAll('button:not(:disabled), input, select, textarea'));
+                const controls = Array.from(overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'));
                 const first = controls[0];
                 const last = controls[controls.length - 1];
                 const active = root.activeElement;
@@ -870,27 +1245,61 @@
             const b = parseInt(bgC.slice(5, 7), 16);
 
             return validateConfig(Object.assign({}, baseline, {
-                enabled: checked('hito-cfg-enabled'), category: newVal('hito-cfg-category'),
+                enabled: checked('hito-cfg-enabled'),
+                categories: categoryInputs.filter(function (input) { return input.checked; }).map(function (input) { return input.dataset.category; }),
                 refreshInterval: number('hito-cfg-refresh'), position: newVal('hito-cfg-position'),
                 fontSize: number('hito-cfg-fontSize'), opacity: number('hito-cfg-opacity'),
                 background: 'rgba(' + r + ',' + g + ',' + b + ',' + bgA + ')',
                 blur: number('hito-cfg-blur'), marginX: number('hito-cfg-marginX'), maxWidth: number('hito-cfg-maxWidth'),
                 showFrom: checked('hito-cfg-showFrom'), animation: checked('hito-cfg-animation'),
+                theme: newVal('hito-cfg-theme'),
                 siteMode: newVal('hito-cfg-siteMode'), siteList: newVal('hito-cfg-siteList'),
             }));
         }
         // 浏览器可能按滑块 step 对旧值取整，未编辑的字段不能因此覆盖远程更新。
         const initialDraft = readSettingsDraft();
 
+        function mergeSettingsDraft() {
+            const draft = readSettingsDraft();
+            const merged = Object.assign({}, CONFIG, { siteOverrides: Object.assign({}, CONFIG.siteOverrides) });
+            Object.keys(draft).forEach(function (key) {
+                if (['siteOverrides', 'background', 'category', 'schemaVersion'].indexOf(key) !== -1) return;
+                if (JSON.stringify(draft[key]) !== JSON.stringify(initialDraft[key])) merged[key] = draft[key];
+            });
+            // RGB 与 alpha 分别比较 UI 初值，保留另一分量的远程更新和未编辑的旧精度。
+            const parts = function (value) { return value.slice(5, -1).split(',').map(Number); };
+            const before = parts(initialDraft.background);
+            const edited = parts(draft.background);
+            const latest = parts(CONFIG.background);
+            let changed = false;
+            if (edited.slice(0, 3).join(',') !== before.slice(0, 3).join(',')) {
+                latest.splice(0, 3, edited[0], edited[1], edited[2]);
+                changed = true;
+            }
+            if (edited[3] !== before[3]) { latest[3] = edited[3]; changed = true; }
+            if (changed) merged.background = 'rgba(' + latest.join(',') + ')';
+            if (resetHostOverride) delete merged.siteOverrides[getCurrentHost()];
+            return validateConfig(merged);
+        }
+
+        function updateAppearancePreview() {
+            const merged = mergeSettingsDraft();
+            appearancePreview = {};
+            ['fontSize', 'opacity', 'background', 'blur', 'marginX', 'maxWidth', 'position', 'theme', 'showFrom', 'animation'].forEach(function (key) {
+                appearancePreview[key] = merged[key];
+            });
+            applyVars();
+            renderQuote(getUIElement('hito-bar'));
+        }
+        settingsAppearancePreview = updateAppearancePreview;
+        overlay.addEventListener('input', updateAppearancePreview);
+        overlay.addEventListener('change', updateAppearancePreview);
+
         // ---- 保存 ----
         getUIElement('hito-btn-save').addEventListener('click', function () {
-            const draft = readSettingsDraft();
-            // 跨标签更新期间保留草稿，仅提交实际修改过的字段，避免旧面板覆盖新配置。
-            Object.keys(draft).forEach(function (key) {
-                if (key !== 'siteOverrides' && draft[key] !== initialDraft[key]) CONFIG[key] = draft[key];
-            });
-            if (resetHostOverride) delete CONFIG.siteOverrides[getCurrentHost()];
-            CONFIG = validateConfig(CONFIG);
+            // 提交前再读一次持久配置，减少未收到远程通知时的覆盖；仍不承诺原子事务。
+            CONFIG = loadConfig();
+            CONFIG = mergeSettingsDraft();
             saveConfig(CONFIG);
             closeSettings();
             applyConfigChange();
@@ -898,13 +1307,17 @@
     }
 
     function applyConfigChange() {
-        if (lastQuote && lastQuoteCategory !== CONFIG.category) {
+        if (lastAttemptCategory !== categoryKey()) lastError = '';
+        if (settingsAppearancePreview) settingsAppearancePreview();
+        if (lastQuote && lastQuoteCategory !== categoryKey()) {
             lastQuote = null;
-            const oldBar = getUIElement('hito-bar');
-            if (oldBar) oldBar.innerHTML = '<span class="hito-loading">一言加载中...</span>';
+            setQuoteMessage('一言加载中...');
+            setFeedback('');
+            const copy = getUIElement('hito-copy');
+            if (copy) copy.disabled = true;
         }
-        if (!canFetch() || (activeRequest && activeRequest.category !== CONFIG.category)) cancelRequest();
-        if (CONFIG.enabled && isSiteAllowed()) {
+        if (!canFetch() || (activeRequest && activeRequest.category !== categoryKey())) cancelRequest();
+        if (CONFIG.enabled && isSiteAllowed() && !sessionHidden) {
             ensureBar();
             applyVars();
             renderQuote(getUIElement('hito-bar'));
@@ -947,7 +1360,11 @@
      *  启动
      * ============================================================ */
     GM_registerMenuCommand('⚙ 一言设置', openSettings);
-    GM_registerMenuCommand('🔄 换一句', fetchHitokoto);
+    GM_registerMenuCommand('🔄 换一句', function () { fetchHitokoto('manual'); });
+    GM_registerMenuCommand('👁 显示本次隐藏的一言', function () {
+        sessionHidden = false;
+        applyConfigChange();
+    });
     GM_registerMenuCommand('🔌 开关一言', function () {
         CONFIG.enabled = !CONFIG.enabled;
         saveConfig(CONFIG);
@@ -955,6 +1372,7 @@
     });
 
     function handlePageState() {
+        if (document.hidden || document.fullscreenElement) closeActions(false);
         if (!canFetch()) cancelRequest();
         applyVars();
         setupTimer();
@@ -965,10 +1383,15 @@
     document.addEventListener('fullscreenchange', handlePageState);
     // bfcache 恢复后补回资源；离开页面时释放在途请求和计时器。
     window.addEventListener('pagehide', function () {
+        closeActions(false);
         cancelRequest();
-        if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     });
     window.addEventListener('pageshow', handlePageState);
+
+    if (systemTheme) {
+        if (typeof systemTheme.addEventListener === 'function') systemTheme.addEventListener('change', applyTheme);
+        else if (typeof systemTheme.addListener === 'function') systemTheme.addListener(applyTheme);
+    }
 
     if (typeof GM_addValueChangeListener === 'function') {
         GM_addValueChangeListener('hitokoto_config', function (name, oldValue, newValue, remote) {

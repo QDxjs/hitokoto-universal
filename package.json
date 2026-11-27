@@ -1,6 +1,6 @@
 {
   "name": "hitokoto-universal",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "一言 · 全站通用版：独立用户脚本及浏览器回归测试",
   "license": "MIT",
@@ -13,8 +13,8 @@
     "url": "https://github.com/QDxjs/hitokoto-universal/issues"
   },
   "scripts": {
-    "check": "node --check hitokoto-universal.user.js && node --check tests/browser-tests.js && node --check tests/run-browser-tests.mjs",
-    "test": "node tests/run-browser-tests.mjs"
+    "check": "node --check hitokoto-universal.user.js && node --check tests/browser-tests.js && node --check tests/run-browser-tests.mjs && node --check tests/cdp-client.mjs && node --check tests/cdp-client.test.mjs && node --check tests/check-release.mjs && node tests/check-release.mjs",
+    "test": "node --test tests/cdp-client.test.mjs && node tests/run-browser-tests.mjs"
   },
   "engines": { "node": ">=22" }
 }
