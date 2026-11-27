@@ -2,7 +2,7 @@
 
 ## 2.5.0 — 2026-11-27
 
-本版为工作区实现；真实脚本管理器验收、远程 CI 与公开发布状态见 `RELEASE_CHECKLIST.md`。
+本版源码及 v2.5.0 标签已公开发布；真实脚本管理器验收、远程 CI 与 Greasy Fork 同步状态见 `RELEASE_CHECKLIST.md`。
 
 ### 功能与交互
 

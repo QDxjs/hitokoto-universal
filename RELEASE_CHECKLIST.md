@@ -8,7 +8,7 @@
 - [x] 新旧功能已加入自动回归；实际运行结果以 `.test-output/results.json` 和命令输出为准。
 - [x] 最终本机语法与版本检查通过，CDP 单元测试 6/6、浏览器回归 59/59 通过；已复核桌面深浅色、390px 手机、320px 深色底部与浮动条菜单截图。
 
-本机环境：Windows、Node.js v24.19.0，使用运行器自动找到的 Edge 无头浏览器。Node.js 22 和远程 CI 尚未在本轮执行。
+本机环境：Windows、Node.js v24.19.0，使用运行器自动找到的 Edge 无头浏览器。远程 Windows / Node.js 22、24 检查均已通过，见 [GitHub Actions 记录](https://github.com/QDxjs/hitokoto-universal/actions/runs/45937502005)。
 
 ## 首批实装组合
 
@@ -31,9 +31,9 @@
 
 ## 发布
 
-- [ ] 代码审阅、提交并推送到目标仓库；确认新配置授权和迁移说明。
-- [ ] GitHub Actions 的 Node.js 22 / 24 检查均通过；不能用本机 Node.js 24 结果代替远程矩阵结果。
-- [ ] 创建 v2.5.0 标签 / 发布说明，并核对安装源的脚本版本。
+- [x] 代码审阅、提交并推送到目标仓库；确认新配置授权和迁移说明。
+- [x] GitHub Actions 的 Node.js 22 / 24 检查均通过；不能用本机 Node.js 24 结果代替远程矩阵结果。
+- [x] 创建 [v2.5.0 标签 / 发布说明](https://github.com/QDxjs/hitokoto-universal/releases/tag/v2.5.0)，并核对安装源的脚本版本。
 - [ ] 在对应账户中完成 Greasy Fork 导入或源代码同步，并核实实际版本、安装及升级。
 
 ## 已知边界
