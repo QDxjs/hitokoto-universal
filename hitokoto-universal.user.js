@@ -3,7 +3,7 @@
 // @name:zh-CN   一言 · 全站通用版
 // @name:en      Hitokoto · Universal
 // @namespace    https://v1.hitokoto.cn
-// @version      2.5.0
+// @version      2.6.0
 // @description  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
 // @description:zh-CN  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
 // @description:en  Show random Hitokoto quotes on websites. Multi-category filters, author attribution, copy, themes, appearance preview, visit-only hiding, site rules, and keyboard-accessible controls.
@@ -37,6 +37,7 @@
         category:       '',         // 供旧版读取的单分类兼容字段
         refreshInterval: 30,        // 自动刷新间隔（秒），0=不刷新
         position:       'top',     // top | bottom
+        align:          'center',  // left | center | right
         fontSize:       15,        // 正文字号 px
         opacity:        0.9,       // 0~1
         background:     'rgba(0,0,0,0.55)', // 背景色
@@ -90,6 +91,7 @@
         cfg.category = cfg.categories[0] || '';
         if (['system', 'light', 'dark'].indexOf(raw.theme) !== -1) cfg.theme = raw.theme;
         if (raw.position === 'top' || raw.position === 'bottom') cfg.position = raw.position;
+        if (['left', 'center', 'right'].indexOf(raw.align) !== -1) cfg.align = raw.align;
         const limits = {
             refreshInterval: [0, 3600, true], fontSize: [8, 48, true], opacity: [0, 1, false],
             blur: [0, 40, false], marginX: [0, 500, true], maxWidth: [20, 100, false],
@@ -169,17 +171,17 @@
         #hito-bar {
             position: fixed;
             left: 50%;
-            transform: translateX(-50%);
+            transform: translateX(var(--hito-tx, -50%));
             z-index: 1;
             width: max-content;
-            max-width: var(--hito-mw, 90%);
+            max-width: min(var(--hito-mw, 90%), calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
             padding: 10px 42px;
             min-height: 44px;
             background: var(--hito-bg, rgba(0,0,0,0.55));
             backdrop-filter: blur(var(--hito-blur, 8px));
             -webkit-backdrop-filter: blur(var(--hito-blur, 8px));
             border-radius: 20px;
-            color: #fff;
+            color: var(--hito-fg, #fff);
             font-size: var(--hito-fs, 15px);
             line-height: 1.6;
             text-align: center;
@@ -193,8 +195,11 @@
             pointer-events: auto;
             overflow-wrap: anywhere;
         }
-        #hito-bar.hito-top    { top: var(--hito-mx, 16px); }
-        #hito-bar.hito-bottom { bottom: var(--hito-mx, 16px); }
+        #hito-bar.hito-top    { top: calc(var(--hito-mx, 16px) + env(safe-area-inset-top, 0px)); }
+        #hito-bar.hito-bottom { bottom: calc(var(--hito-mx, 16px) + env(safe-area-inset-bottom, 0px)); }
+        #hito-bar.hito-align-center { left: 50%; right: auto; --hito-tx: -50%; }
+        #hito-bar.hito-align-left   { left: calc(16px + env(safe-area-inset-left, 0px)); right: auto; --hito-tx: 0px; }
+        #hito-bar.hito-align-right  { right: calc(16px + env(safe-area-inset-right, 0px)); left: auto; --hito-tx: 0px; }
         #hito-bar .hito-text  { font-weight: 400; }
         #hito-bar .hito-from  { font-size: .8em; opacity: .6; }
         #hito-bar .hito-loading { opacity: .5; font-size: .9em; }
@@ -212,7 +217,7 @@
             color: inherit; background: transparent; cursor: pointer; opacity: .65;
             transition: opacity .15s, background .15s;
         }
-        #hito-more:hover, #hito-more[aria-expanded="true"] { opacity: 1; background: rgba(255,255,255,.12); }
+        #hito-more:hover, #hito-more[aria-expanded="true"] { opacity: 1; background: var(--hito-more-hover, rgba(255,255,255,.12)); }
         #hito-more svg { width: 18px; height: 18px; }
         #hito-actions {
             position: absolute; z-index: 1; width: min(176px, calc(100vw - 16px));
@@ -236,12 +241,12 @@
         button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
             outline: 2px solid var(--hito-accent); outline-offset: 3px;
         }
-        #hito-bar button:focus-visible { outline-color: #fff; }
+        #hito-bar button:focus-visible { outline-color: var(--hito-fg, #fff); }
         #hito-actions button:focus-visible { outline-color: var(--hito-accent); outline-offset: -2px; }
         #hito-bar.hito-fade   { animation: hitoFade .4s ease; }
         @keyframes hitoFade {
-            from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
-            to   { opacity: var(--hito-op, .9); transform: translateX(-50%) translateY(0); }
+            from { opacity: 0; transform: translateX(var(--hito-tx, -50%)) translateY(-6px); }
+            to   { opacity: var(--hito-op, .9); transform: translateX(var(--hito-tx, -50%)) translateY(0); }
         }
         @media (max-width: 768px) {
             #hito-bar { padding: 8px 40px; }
@@ -384,12 +389,34 @@
         return shadowRoot ? shadowRoot.getElementById(id) : null;
     }
 
+    function parseRgba(value) {
+        const match = String(value || '').match(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([^)\s]+)\s*)?\)/i);
+        if (!match) return null;
+        const alpha = match[4] !== undefined ? parseFloat(match[4]) : 1;
+        return [Number(match[1]), Number(match[2]), Number(match[3]), Number.isFinite(alpha) ? alpha : 1];
+    }
+
+    function shouldUseDarkBarText(appearance, hostDark) {
+        const parts = parseRgba(appearance.background);
+        if (!parts) return false;
+        const lum = (0.299 * parts[0] + 0.587 * parts[1] + 0.114 * parts[2]) / 255;
+        if (parts[3] >= 0.45) return lum > 0.62;
+        return !hostDark && lum > 0.62 && parts[3] >= 0.25;
+    }
+
     function applyTheme() {
         if (!hostElement) return;
-        const theme = effectiveAppearance().theme;
+        const appearance = effectiveAppearance();
+        const theme = appearance.theme;
         const dark = theme === 'dark' || (theme === 'system' && systemTheme && systemTheme.matches);
         hostElement.dataset.theme = dark ? 'dark' : 'light';
         hostElement.style.setProperty('color-scheme', dark ? 'dark' : 'light', 'important');
+        const bar = getUIElement('hito-bar');
+        if (bar) {
+            const darkText = shouldUseDarkBarText(appearance, dark);
+            bar.style.setProperty('--hito-fg', darkText ? '#1f2329' : '#fff');
+            bar.style.setProperty('--hito-more-hover', darkText ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.12)');
+        }
     }
 
     /* ============================================================
@@ -457,6 +484,9 @@
         bar.style.opacity = appearance.opacity;
         bar.classList.toggle('hito-top', appearance.position === 'top');
         bar.classList.toggle('hito-bottom', appearance.position === 'bottom');
+        bar.classList.toggle('hito-align-left', appearance.align === 'left');
+        bar.classList.toggle('hito-align-center', appearance.align === 'center');
+        bar.classList.toggle('hito-align-right', appearance.align === 'right');
         bar.classList.toggle('hito-fade', appearance.animation);
         bar.style.display = document.fullscreenElement ? 'none' : 'flex';
         positionActions();
@@ -466,6 +496,7 @@
      *  一言获取
      * ============================================================ */
     let refreshTimer = null;
+    let feedbackTimer = null;
     let activeRequest = null;
     let requestGeneration = 0;
     let lastQuote = null;
@@ -485,6 +516,11 @@
     function clearRefreshTimer() {
         if (refreshTimer !== null) clearTimeout(refreshTimer);
         refreshTimer = null;
+    }
+
+    function clearFeedbackTimer() {
+        if (feedbackTimer !== null) clearTimeout(feedbackTimer);
+        feedbackTimer = null;
     }
 
     function cancelRequest() {
@@ -507,9 +543,18 @@
         return author || title ? '—— ' + author + title : '';
     }
 
-    function setFeedback(message) {
+    function setFeedback(message, autoClearMs) {
+        clearFeedbackTimer();
         const feedback = getUIElement('hito-feedback');
         if (feedback) feedback.textContent = message;
+        if (message && autoClearMs > 0) {
+            feedbackTimer = setTimeout(function () {
+                feedbackTimer = null;
+                const current = getUIElement('hito-feedback');
+                if (current && current.textContent === message) current.textContent = '';
+                positionActions();
+            }, autoClearMs);
+        }
         positionActions();
     }
 
@@ -562,9 +607,9 @@
             }
             else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') await navigator.clipboard.writeText(text);
             else throw new Error('Clipboard unavailable');
-            setFeedback('已复制正文与出处');
+            setFeedback('已复制正文与出处', 2500);
         } catch (e) {
-            setFeedback('复制失败，请检查脚本剪贴板权限');
+            setFeedback('复制失败，请检查脚本剪贴板权限', 4000);
         }
     }
 
@@ -581,7 +626,7 @@
                 setQuoteMessage(lastError || message);
                 if (lastError) setFeedback(message);
             }
-            else if (reason === 'manual') setFeedback(message);
+            else if (reason === 'manual') setFeedback(message, 2500);
             bar.title = message;
             // 首次展示或切换分类的请求可延后执行；0 间隔不会自动重试已经失败的请求。
             if (reason === 'initial' && !lastQuote && !lastError) pendingInitialFetch = true;
@@ -703,9 +748,11 @@
     function positionActions() {
         const menu = getUIElement('hito-actions');
         const bar = getUIElement('hito-bar');
-        if (!bar || !menu || menu.hidden) return;
-        const width = document.documentElement.clientWidth;
-        const height = window.innerHeight;
+        if (!bar || !menu || menu.hidden || !hostElement) return;
+        const hostRect = hostElement.getBoundingClientRect();
+        const width = hostRect.width || document.documentElement.clientWidth;
+        const height = hostRect.height || window.innerHeight;
+        menu.style.maxWidth = Math.max(0, width - 16) + 'px';
         menu.style.maxHeight = Math.max(0, height - 16) + 'px';
         const rect = bar.getBoundingClientRect();
         const menuWidth = menu.offsetWidth;
@@ -716,7 +763,10 @@
         if (top < 8 && below + menuHeight <= height - 8) top = below;
         else if (top + menuHeight > height - 8 && above >= 8) top = above;
         top = Math.max(8, Math.min(top, height - menuHeight - 8));
-        const left = Math.max(8, Math.min(rect.right - menuWidth, width - menuWidth - 8));
+        const preferredLeft = bar.classList.contains('hito-align-left') && rect.width < menuWidth
+            ? rect.left
+            : rect.right - menuWidth;
+        const left = Math.max(8, Math.min(preferredLeft, width - menuWidth - 8));
         menu.style.left = (left - rect.left) + 'px';
         menu.style.top = (top - rect.top) + 'px';
     }
@@ -835,6 +885,7 @@
 
     function removeBar() {
         closeActions(false);
+        clearFeedbackTimer();
         const bar = getUIElement('hito-bar');
         if (bar) bar.remove();
     }
@@ -906,15 +957,12 @@
 
         let bgColor = '#000000';
         let bgAlpha = 0.55;
-        const rgbaMatch = CONFIG.background.match(/rgba?\(([^,]+),([^,]+),([^,]+),?([^)]*)\)/);
-        if (rgbaMatch) {
-            const r = parseInt(rgbaMatch[1].trim(), 10);
-            const g = parseInt(rgbaMatch[2].trim(), 10);
-            const b = parseInt(rgbaMatch[3].trim(), 10);
-            bgColor = '#' + [r, g, b].map(function (x) {
+        const rgbaParts = parseRgba(CONFIG.background);
+        if (rgbaParts) {
+            bgColor = '#' + [rgbaParts[0], rgbaParts[1], rgbaParts[2]].map(function (x) {
                 return x.toString(16).padStart(2, '0');
             }).join('');
-            bgAlpha = rgbaMatch[4] ? parseFloat(rgbaMatch[4].trim()) : 1;
+            bgAlpha = rgbaParts[3];
         }
 
         overlay.innerHTML = `
@@ -962,6 +1010,19 @@
                             <select id="hito-cfg-position">
                                 <option value="top" ${CONFIG.position==='top'?'selected':''}>顶部</option>
                                 <option value="bottom" ${CONFIG.position==='bottom'?'selected':''}>底部</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="hito-sp-row">
+                        <div>
+                            <label class="hito-sp-label" for="hito-cfg-align">水平对齐</label>
+                        </div>
+                        <div class="hito-sp-control">
+                            <select id="hito-cfg-align">
+                                <option value="left" ${CONFIG.align==='left'?'selected':''}>居左</option>
+                                <option value="center" ${CONFIG.align==='center'?'selected':''}>居中</option>
+                                <option value="right" ${CONFIG.align==='right'?'selected':''}>居右</option>
                             </select>
                         </div>
                     </div>
@@ -1247,7 +1308,7 @@
             return validateConfig(Object.assign({}, baseline, {
                 enabled: checked('hito-cfg-enabled'),
                 categories: categoryInputs.filter(function (input) { return input.checked; }).map(function (input) { return input.dataset.category; }),
-                refreshInterval: number('hito-cfg-refresh'), position: newVal('hito-cfg-position'),
+                refreshInterval: number('hito-cfg-refresh'), position: newVal('hito-cfg-position'), align: newVal('hito-cfg-align'),
                 fontSize: number('hito-cfg-fontSize'), opacity: number('hito-cfg-opacity'),
                 background: 'rgba(' + r + ',' + g + ',' + b + ',' + bgA + ')',
                 blur: number('hito-cfg-blur'), marginX: number('hito-cfg-marginX'), maxWidth: number('hito-cfg-maxWidth'),
@@ -1285,7 +1346,7 @@
         function updateAppearancePreview() {
             const merged = mergeSettingsDraft();
             appearancePreview = {};
-            ['fontSize', 'opacity', 'background', 'blur', 'marginX', 'maxWidth', 'position', 'theme', 'showFrom', 'animation'].forEach(function (key) {
+            ['fontSize', 'opacity', 'background', 'blur', 'marginX', 'maxWidth', 'position', 'align', 'theme', 'showFrom', 'animation'].forEach(function (key) {
                 appearancePreview[key] = merged[key];
             });
             applyVars();

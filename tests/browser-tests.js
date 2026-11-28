@@ -136,6 +136,7 @@
         equal([invalid.refreshInterval, invalid.fontSize, invalid.opacity, invalid.maxWidth, invalid.zindex, invalid.category, invalid.background], [30, 15, 0, 100, 99999, '', 'rgba(0,0,0,0.55)']);
         equal(validate({ refreshInterval: 0.1 }).refreshInterval, 1);
         equal(validate({ refreshInterval: 9999 }).refreshInterval, 3600);
+        equal([validate({ align: 'left' }).align, validate({ align: 'right' }).align, validate({ align: 'invalid' }).align], ['left', 'right', 'center']);
         const a = validate(null); a.siteOverrides.example = false;
         assert(!Object.hasOwn(validate(null).siteOverrides, 'example'), 'Defaults must not share override objects');
     });
@@ -660,6 +661,8 @@
         equal(f.state.clipboard, [{ text: '正文\n—— 作者《作品》', type: 'text' }]);
         assert(f.ui('hito-feedback').textContent.includes('已复制'));
         equal([f.state.requests.length, f.state.writes], [1, 0]);
+        f.fireTimer();
+        equal(f.ui('hito-feedback').textContent, '');
     });
 
     await test('clipboard fallback and denial are handled without reporting false success', async () => {
@@ -669,6 +672,8 @@
         await denied.win.__internals.copyQuote();
         assert(denied.ui('hito-feedback').textContent.includes('复制失败'));
         equal(denied.state.clipboard, []); equal(denied.state.errors, []);
+        denied.fireTimer();
+        equal(denied.ui('hito-feedback').textContent, '');
         const absent = await fixture({}, { noClipboard: true }); absent.respond();
         await absent.win.__internals.copyQuote(); assert(absent.ui('hito-feedback').textContent.includes('复制失败'));
     });
@@ -682,6 +687,8 @@
         const rejected = await fixture({}, { clipboardPromiseError: true }); rejected.respond();
         await rejected.win.__internals.copyQuote();
         assert(rejected.ui('hito-feedback').textContent.includes('复制失败'));
+        rejected.fireTimer();
+        equal(rejected.ui('hito-feedback').textContent, '');
         equal(rejected.state.errors, []);
     });
 
@@ -789,6 +796,41 @@
         equal(f.ui('hito-bar').style.getPropertyValue('--hito-fs'), '22px');
         equal(f.root().host.dataset.theme, 'dark');
         equal([f.state.writes, f.state.requests.length, f.state.timers.size], [0, 1, 0]);
+    });
+
+    await test('horizontal alignment previews, rolls back on cancel, and keeps actions inside viewport', async () => {
+        const f = await fixture(); f.respond(0, { hitokoto: '短句', from: '' }); f.menu('⚙');
+        const align = f.ui('hito-cfg-align');
+        for (const value of ['left', 'right']) {
+            align.value = value;
+            align.dispatchEvent(new f.win.Event('change', { bubbles: true }));
+            assert(f.ui('hito-bar').classList.contains('hito-align-' + value));
+        }
+        f.ui('hito-btn-cancel').click();
+        assert(f.ui('hito-bar').classList.contains('hito-align-center'));
+        for (const value of ['left', 'right']) {
+            f.sync({ align: value, position: 'top', maxWidth: 90 });
+            f.ui('hito-more').click();
+            const bar = f.ui('hito-bar').getBoundingClientRect();
+            const menu = f.ui('hito-actions').getBoundingClientRect();
+            assert(bar.left >= 15 && bar.right <= f.win.innerWidth - 15, 'Aligned bar clipped: ' + value);
+            assert(menu.left >= 8 && menu.right <= f.win.innerWidth - 8, 'Aligned menu clipped: ' + value);
+            if (value === 'left') equal(Math.round(menu.left), Math.round(bar.left), 'Left-aligned short quote should align menu left edge');
+            f.ui('hito-more').click();
+        }
+    });
+
+    await test('light bar backgrounds switch to dark text and revert on dark or transparent backgrounds', async () => {
+        const f = await fixture(); f.respond();
+        equal(f.ui('hito-bar').style.getPropertyValue('--hito-fg'), '#fff');
+        f.sync({ background: 'rgba(255,255,255,0.85)' });
+        equal(f.ui('hito-bar').style.getPropertyValue('--hito-fg'), '#1f2329');
+        f.sync({ background: 'rgba(255,255,255,0.35)', theme: 'dark' });
+        equal(f.ui('hito-bar').style.getPropertyValue('--hito-fg'), '#fff');
+        f.sync({ background: 'rgba(255,255,255,0.35)', theme: 'light' });
+        equal(f.ui('hito-bar').style.getPropertyValue('--hito-fg'), '#1f2329');
+        f.sync({ background: 'rgba(255,255,255,0.1)' });
+        equal(f.ui('hito-bar').style.getPropertyValue('--hito-fg'), '#fff');
     });
 
     const result = { passed: tests.filter(test => test.ok).length, tests };
