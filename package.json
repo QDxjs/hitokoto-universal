@@ -1,6 +1,6 @@
 {
   "name": "hitokoto-universal",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "description": "一言 · 全站通用版：独立用户脚本及浏览器回归测试",
   "license": "MIT",

@@ -3,7 +3,7 @@
 // @name:zh-CN   一言 · 全站通用版
 // @name:en      Hitokoto · Universal
 // @namespace    https://v1.hitokoto.cn
-// @version      2.6.0
+// @version      2.7.0
 // @description  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
 // @description:zh-CN  全站显示一言随机句子。支持多分类、完整出处与复制、深浅主题、外观预览、临时隐藏、站点规则与自动刷新。支持键盘操作，点击正文换句。
 // @description:en  Show random Hitokoto quotes on websites. Multi-category filters, author attribution, copy, themes, appearance preview, visit-only hiding, site rules, and keyboard-accessible controls.
@@ -40,6 +40,7 @@
         align:          'center',  // left | center | right
         fontSize:       15,        // 正文字号 px
         opacity:        0.9,       // 0~1
+        material:       'frost',   // frost | liquid
         background:     'rgba(0,0,0,0.55)', // 背景色
         blur:           8,         // 毛玻璃模糊 px
         marginX:        16,        // 距上/下边距 px
@@ -90,6 +91,7 @@
         }))).sort();
         cfg.category = cfg.categories[0] || '';
         if (['system', 'light', 'dark'].indexOf(raw.theme) !== -1) cfg.theme = raw.theme;
+        if (raw.material === 'liquid') cfg.material = 'liquid';
         if (raw.position === 'top' || raw.position === 'bottom') cfg.position = raw.position;
         if (['left', 'center', 'right'].indexOf(raw.align) !== -1) cfg.align = raw.align;
         const limits = {
@@ -168,13 +170,25 @@
             --hito-accent: #9bbfff;
         }
         *, *::before, *::after { box-sizing: border-box; }
+        #hito-placement {
+            --hito-safe-insets: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+                env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+            position: absolute; inset: var(--hito-safe-insets);
+            display: flex; flex-direction: column; align-items: center; pointer-events: none;
+        }
+        /* 屏幕过矮时先缩短边距，保留已保存的边距值。 */
+        #hito-placement::before { content: ''; flex: 0 1 var(--hito-mx, 16px); }
+        #hito-placement[data-position="bottom"] { flex-direction: column-reverse; }
+        #hito-placement[data-align="left"] { align-items: flex-start; }
+        #hito-placement[data-align="right"] { align-items: flex-end; }
         #hito-bar {
-            position: fixed;
-            left: 50%;
-            transform: translateX(var(--hito-tx, -50%));
+            position: relative;
             z-index: 1;
+            flex: none;
             width: max-content;
-            max-width: min(var(--hito-mw, 90%), calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+            max-width: min(var(--hito-mw, 90%), calc(100% - 32px));
+            max-height: 100%;
+            margin-inline: 16px;
             padding: 10px 42px;
             min-height: 44px;
             background: var(--hito-bg, rgba(0,0,0,0.55));
@@ -191,23 +205,55 @@
             align-items: center;
             gap: 6px;
             flex-direction: column;
-            transition: opacity .3s, transform .3s;
+            transition: opacity .3s;
             pointer-events: auto;
             overflow-wrap: anywhere;
         }
-        #hito-bar.hito-top    { top: calc(var(--hito-mx, 16px) + env(safe-area-inset-top, 0px)); }
-        #hito-bar.hito-bottom { bottom: calc(var(--hito-mx, 16px) + env(safe-area-inset-bottom, 0px)); }
-        #hito-bar.hito-align-center { left: 50%; right: auto; --hito-tx: -50%; }
-        #hito-bar.hito-align-left   { left: calc(16px + env(safe-area-inset-left, 0px)); right: auto; --hito-tx: 0px; }
-        #hito-bar.hito-align-right  { right: calc(16px + env(safe-area-inset-right, 0px)); left: auto; --hito-tx: 0px; }
         #hito-bar .hito-text  { font-weight: 400; }
         #hito-bar .hito-from  { font-size: .8em; opacity: .6; }
+        #hito-bar[data-material="liquid"] {
+            --hito-glass-center: .66;
+            --hito-glass-top: .17;
+            --hito-glass-bottom: .26;
+            --hito-glass-glint: rgba(255,255,255,.9);
+            --hito-glass-rim: rgba(243,248,255,.74);
+            background: linear-gradient(180deg, rgba(4,9,23,var(--hito-glass-top)),
+                rgba(4,9,23,var(--hito-glass-center)) 18% 82%, rgba(4,9,23,var(--hito-glass-bottom))),
+                linear-gradient(110deg, rgba(226,245,255,.14), transparent 30% 75%, rgba(220,239,255,.11));
+            -webkit-backdrop-filter: blur(1.5px);
+            backdrop-filter: blur(1.5px);
+            box-shadow: 0 6px 18px rgba(0,0,0,.26), 0 1px 2px rgba(0,0,0,.26);
+            text-shadow: 0 1px 3px rgba(0,0,0,.45);
+        }
+        #hito-bar[data-material="liquid"][data-refraction] { backdrop-filter: blur(1.5px) url(#hito-liquid-filter); }
+        #hito-bar[data-material="liquid"][data-page-tone="dark"] {
+            --hito-glass-center: .35;
+            --hito-glass-top: .04;
+            --hito-glass-bottom: .12;
+            --hito-glass-glint: rgba(238,250,255,.78);
+            --hito-glass-rim: rgba(219,240,255,.62);
+        }
+        #hito-bar[data-material="liquid"] .hito-from { opacity: .83; }
+        #hito-bar[data-material="liquid"]::after {
+            content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+            box-shadow: inset 0 1px 0 var(--hito-glass-glint), inset 0 -1px 0 var(--hito-glass-rim);
+        }
+        @supports (mask-composite: exclude) {
+            #hito-bar[data-material="liquid"]::after {
+                box-shadow: none;
+                padding: 1px;
+                background: linear-gradient(158deg, var(--hito-glass-glint), rgba(233,247,255,.4) 24%,
+                    rgba(162,205,245,.08) 53%, var(--hito-glass-rim));
+                mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+                mask-composite: exclude;
+            }
+        }
         #hito-bar .hito-loading { opacity: .5; font-size: .9em; }
         #hito-bar:hover, #hito-bar:focus-within { opacity: 1 !important; }
         #hito-quote {
             appearance: none; border: 0; padding: 0; margin: 0; background: none;
             color: inherit; font: inherit; text-align: inherit; cursor: pointer;
-            max-width: 100%; overflow-wrap: anywhere;
+            max-width: 100%; min-height: 0; overflow: auto; overflow-wrap: anywhere;
         }
         #hito-content { display: flex; flex-direction: column; gap: 4px; }
         #hito-more {
@@ -220,10 +266,11 @@
         #hito-more:hover, #hito-more[aria-expanded="true"] { opacity: 1; background: var(--hito-more-hover, rgba(255,255,255,.12)); }
         #hito-more svg { width: 18px; height: 18px; }
         #hito-actions {
-            position: absolute; z-index: 1; width: min(176px, calc(100vw - 16px));
+            position: absolute; z-index: 1; width: 176px;
             overflow-y: auto; padding: 5px; border: 1px solid var(--hito-border); border-radius: 12px;
             background: var(--hito-panel-bg); color: var(--hito-panel-text); text-align: left;
             box-shadow: 0 6px 24px rgba(0,0,0,.18);
+            text-shadow: none;
         }
         #hito-actions[hidden] { display: none !important; }
         #hito-actions button {
@@ -245,8 +292,8 @@
         #hito-actions button:focus-visible { outline-color: var(--hito-accent); outline-offset: -2px; }
         #hito-bar.hito-fade   { animation: hitoFade .4s ease; }
         @keyframes hitoFade {
-            from { opacity: 0; transform: translateX(var(--hito-tx, -50%)) translateY(-6px); }
-            to   { opacity: var(--hito-op, .9); transform: translateX(var(--hito-tx, -50%)) translateY(0); }
+            from { opacity: 0; }
+            to   { opacity: var(--hito-op, .9); }
         }
         @media (max-width: 768px) {
             #hito-bar { padding: 8px 40px; }
@@ -295,6 +342,7 @@
             padding: 10px 0; border-bottom: 1px solid var(--hito-border); gap: 12px;
         }
         #hito-settings-panel .hito-sp-row:last-child { border-bottom: none; }
+        #hito-settings-panel [data-frost-only][hidden] { display: none; }
         #hito-settings-panel .hito-sp-label { font-size: 14px; flex-shrink: 0; }
         #hito-settings-panel .hito-sp-hint  { font-size: 12px; color: var(--hito-muted); margin-top: 2px; }
         #hito-settings-panel .hito-sp-control { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
@@ -390,7 +438,7 @@
     }
 
     function parseRgba(value) {
-        const match = String(value || '').match(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([^)\s]+)\s*)?\)/i);
+        const match = String(value || '').match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*(?:,\s*([^)\s]+)\s*)?\)$/i);
         if (!match) return null;
         const alpha = match[4] !== undefined ? parseFloat(match[4]) : 1;
         return [Number(match[1]), Number(match[2]), Number(match[3]), Number.isFinite(alpha) ? alpha : 1];
@@ -413,10 +461,107 @@
         hostElement.style.setProperty('color-scheme', dark ? 'dark' : 'light', 'important');
         const bar = getUIElement('hito-bar');
         if (bar) {
-            const darkText = shouldUseDarkBarText(appearance, dark);
+            const darkText = appearance.material === 'frost' && shouldUseDarkBarText(appearance, dark);
             bar.style.setProperty('--hito-fg', darkText ? '#1f2329' : '#fff');
             bar.style.setProperty('--hito-more-hover', darkText ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.12)');
         }
+    }
+
+    /* ============================================================
+     *  液态玻璃：小型位移贴图由浏览器应用到实际页面背景
+     * ============================================================ */
+    function ensureLiquidFilter() {
+        if (getUIElement('hito-liquid-filter')) return true;
+        if (!window.CSS?.supports('backdrop-filter', 'url(#hito-liquid-filter)')) return false;
+        // 162×34 PNG；R/G 分别是水平/垂直偏移，中央中性，外缘最多偏移 8 CSS px。
+        const map = 'iVBORw0KGgoAAAANSUhEUgAAAKIAAAAiCAIAAABTIJWUAAADu0lEQVR42u2YzSt0fRiAz1axwCMLLMZiNr5CimYjSSGZBUWKmITUkfE5Omau' +
+            'GSfj4zFySkhDlCgWI6Ek2UyUkK/NLFhgIQ8WlO37mL/iPU/31fUX3Ff9uu+fYrWSYSE3lcJkihOoiKMmhuZY1HiGEuGXaA5HEzHiWY5lK4a9' +
+            'OI4TOE3mMpU7CxEriiWDv6UzLeSnYEuiMo0GK+1ZOPPQCkA0iXoBgTzms1izsptGOInzFG6jjR8yUFJzsWT+lM5JpzSb2iIcJajl9FcxbAfR' +
+            'JI7YmajCKCdYwmYRh9lcpUcbZ/KUi5JcSEo+6TnYbFSX0WSns46eRlwO3K0gmkRfK34HU43M1rFiZ7uMsI37HJ7zeSlESSgmyUZ2KWXV1NfT' +
+            '1kJ3B4MqmhNPL4gm0duL7mRMZbqDhRbW6zmo5rqUVxvvxShxFaRVUlSLvYmWNrq6GOhDc+HRYFg0k14N3cV4HzNdLLURauKklsdKPitQYmqw' +
+            'NlDioK6Tjm76BtA0PG4EM+J1o2tMDjDXzUYnRw4iDXzXoMQ2k9VOuUpjD+ogLg23R8ZlYnwe/BrGIKs97KvctPPVjBKvkuekqh+HC6eGJo3N' +
+            'j+4hoBF0sdPPhZMPFSVxiAIN+zCtbno9P4+8YHZG4LeHRTehYc403oZQfkXPa3t0Le9FMv8rmWERQnAGf5DMklmQzIJkFiSzIJkFySxIZkEy' +
+            'S2bJLJkFySxIZuF/lTlxlAId+witPnq9kvlfyexl0UdohDOdt1GUeIO8AFUTOPw4dTSvTMn06F4COkE/OxNcBPgwUGKXyZqn3KBxCnUMl45b' +
+            'SpsZnxe/jjHG6hT7BjfzfC2jxGxhXaMkSN0sHdP0jaPpeHwyLlPi9aHrTI4zN83GLEdBImt8b6HE7ZG2S9Em9hVaFuiaYWASzY9Hj77xonn0' +
+            '6uh+xieZmWFpgdAKJ5s87vK5h5JwTFKY7EPKtqlfp22J7jkGDbQAnt/RjU00g97f6AHGDKbnWFhifZ2Dba4PeQ3zfoySfErKOelX2MJUH9AU' +
+            'onODnlVcQdyL0a1cNIO+RfxBplaZ3WAlxPYB4TD3Vzyf83KKknqJ5RZrhJx7Sq+pPcFxhLpP/w7DoejlJZrBkRATOxj7BI/YPOHwmqt7IhEe' +
+            'bnm6RLHc/TTOfCD/GdsrlY80RGi/wXmBdha9rkUzqJ8RuGD+hrUIu4+EXzl/5vYhWvoO5W/jjAdynyh8ofidik9qvmn+Qv1g6C36gyKawdE3' +
+            'jA+Wv9j6Zu+T43dOX7h84i5a+j8BQkfhrRRGlQAAAABJRU5ErkJggg==';
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
+        // 如果网页策略禁止内嵌图片，中性位移仍保留普通背景虚化和液态玻璃的外观。
+        svg.innerHTML = '<filter id="hito-liquid-filter" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">' +
+            '<feFlood flood-color="#808080" result="neutral"/>' +
+            '<feImage href="data:image/png;base64,' + map + '" preserveAspectRatio="none" result="rim"/>' +
+            '<feComposite in="rim" in2="neutral" operator="over" result="displacement"/>' +
+            '<feDisplacementMap in="SourceGraphic" in2="displacement" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter>';
+        shadowRoot.appendChild(svg);
+        return true;
+    }
+
+    function pageTone() {
+        const root = getComputedStyle(document.documentElement);
+        const body = document.body ? getComputedStyle(document.body) : root;
+        const schemes = (body.colorScheme || root.colorScheme || '').split(/\s+/);
+        const darkCanvas = schemes.includes('dark') && (!schemes.includes('light') || (systemTheme && systemTheme.matches));
+        const base = darkCanvas ? 18 : 255;
+        let color = [base, base, base];
+        for (const style of (body === root ? [root] : [root, body])) {
+            const rgb = parseRgba(style.backgroundColor);
+            if (!rgb || style.backgroundImage !== 'none') return 'light';
+            color = color.map(function (channel, index) { return channel * (1 - rgb[3]) + rgb[index] * rgb[3]; });
+        }
+        const [r, g, b] = color.map(function (channel) {
+            const c = channel / 255;
+            return c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4);
+        });
+        return .2126 * r + .7152 * g + .0722 * b > .34 ? 'light' : 'dark';
+    }
+
+    let liquidFrame = null;
+    let liquidObserver = null;
+    let liquidBody = null;
+
+    function updateLiquidTone() {
+        const bar = getUIElement('hito-bar');
+        if (!bar || bar.dataset.material !== 'liquid' || document.hidden || document.fullscreenElement) return;
+        const tone = pageTone();
+        if (bar.dataset.pageTone !== tone) bar.dataset.pageTone = tone;
+    }
+
+    function scheduleLiquidTone() {
+        if (liquidFrame !== null) return;
+        liquidFrame = requestAnimationFrame(function () {
+            liquidFrame = null;
+            updateLiquidTone();
+        });
+    }
+
+    function watchLiquidPage() {
+        if (typeof MutationObserver === 'undefined' || (liquidObserver && liquidBody === document.body)) return;
+        if (!liquidObserver) {
+            liquidObserver = new MutationObserver(function () {
+                if (liquidBody !== document.body) watchLiquidPage();
+                scheduleLiquidTone();
+            });
+            window.addEventListener('resize', scheduleLiquidTone);
+        }
+        liquidObserver.disconnect();
+        liquidBody = document.body;
+        const attributes = ['class', 'style', 'data-theme', 'data-color-mode', 'data-color-scheme', 'data-bs-theme'];
+        liquidObserver.observe(document.documentElement, { childList: true, attributeFilter: attributes });
+        if (liquidBody) liquidObserver.observe(liquidBody, { attributeFilter: attributes });
+    }
+
+    function stopLiquidWatch() {
+        if (!liquidObserver && liquidFrame === null) return;
+        if (liquidObserver) liquidObserver.disconnect();
+        liquidObserver = null;
+        liquidBody = null;
+        if (liquidFrame !== null) cancelAnimationFrame(liquidFrame);
+        liquidFrame = null;
+        window.removeEventListener('resize', scheduleLiquidTone);
     }
 
     /* ============================================================
@@ -475,18 +620,26 @@
         if (hostElement) hostElement.style.setProperty('z-index', String(CONFIG.zindex), 'important');
         const bar = getUIElement('hito-bar');
         if (!bar) return;
+        const placement = getUIElement('hito-placement');
+        placement.style.setProperty('--hito-mx', appearance.marginX + 'px');
+        placement.dataset.position = appearance.position;
+        placement.dataset.align = appearance.align;
         bar.style.setProperty('--hito-bg', appearance.background);
         bar.style.setProperty('--hito-blur', appearance.blur + 'px');
         bar.style.setProperty('--hito-fs', appearance.fontSize + 'px');
         bar.style.setProperty('--hito-mw', appearance.maxWidth + '%');
-        bar.style.setProperty('--hito-mx', appearance.marginX + 'px');
         bar.style.setProperty('--hito-op', appearance.opacity);
         bar.style.opacity = appearance.opacity;
-        bar.classList.toggle('hito-top', appearance.position === 'top');
-        bar.classList.toggle('hito-bottom', appearance.position === 'bottom');
-        bar.classList.toggle('hito-align-left', appearance.align === 'left');
-        bar.classList.toggle('hito-align-center', appearance.align === 'center');
-        bar.classList.toggle('hito-align-right', appearance.align === 'right');
+        bar.dataset.material = appearance.material;
+        if (appearance.material === 'liquid' && !document.hidden && !document.fullscreenElement) {
+            bar.toggleAttribute('data-refraction', ensureLiquidFilter());
+            updateLiquidTone();
+            watchLiquidPage();
+        } else {
+            stopLiquidWatch();
+            bar.removeAttribute('data-refraction');
+            delete bar.dataset.pageTone;
+        }
         bar.classList.toggle('hito-fade', appearance.animation);
         bar.style.display = document.fullscreenElement ? 'none' : 'flex';
         positionActions();
@@ -560,7 +713,10 @@
 
     function setQuoteMessage(message) {
         const content = getUIElement('hito-content');
-        if (content) content.textContent = message;
+        if (content) {
+            content.textContent = message;
+            positionActions();
+        }
     }
 
     function renderQuote(bar) {
@@ -619,15 +775,12 @@
         const bar = ensureBar();
         if (!bar) return;
         const now = Date.now();
-        const allowedAt = Math.max(nextRequestAt, retryAfter, backoffUntil);
-        if (now < allowedAt) {
-            const message = '请 ' + Math.ceil((allowedAt - now) / 1000) + ' 秒后重试';
-            if (!lastQuote) {
-                setQuoteMessage(lastError || message);
-                if (lastError) setFeedback(message);
+        const remaining = Math.max(nextRequestAt, retryAfter, backoffUntil) - now;
+        if (remaining > 0) {
+            if (!lastQuote) setQuoteMessage(lastError || '一言加载中...');
+            if (reason === 'manual' || (!lastQuote && lastError)) {
+                setFeedback('请 ' + Math.ceil(remaining / 1000) + ' 秒后重试', Math.min(remaining, 2500));
             }
-            else if (reason === 'manual') setFeedback(message, 2500);
-            bar.title = message;
             // 首次展示或切换分类的请求可延后执行；0 间隔不会自动重试已经失败的请求。
             if (reason === 'initial' && !lastQuote && !lastError) pendingInitialFetch = true;
             setupTimer();
@@ -695,7 +848,7 @@
                         const value = header ? header[1].trim() : '';
                         const seconds = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
                         retryAfter = Date.now() + Math.max(1000, Number.isFinite(seconds) ? seconds : 60000);
-                        finish('请求过于频繁，请稍后重试', null, true);
+                        finish('一言服务限制了上次请求，点击重试', null, true);
                         return;
                     }
                     if (res.status < 200 || res.status >= 300) {
@@ -748,25 +901,25 @@
     function positionActions() {
         const menu = getUIElement('hito-actions');
         const bar = getUIElement('hito-bar');
-        if (!bar || !menu || menu.hidden || !hostElement) return;
-        const hostRect = hostElement.getBoundingClientRect();
-        const width = hostRect.width || document.documentElement.clientWidth;
-        const height = hostRect.height || window.innerHeight;
-        menu.style.maxWidth = Math.max(0, width - 16) + 'px';
-        menu.style.maxHeight = Math.max(0, height - 16) + 'px';
+        const placement = getUIElement('hito-placement');
+        if (!bar || !menu || menu.hidden || !placement) return;
+        const safe = placement.getBoundingClientRect();
+        const minTop = safe.top + 8;
+        const maxBottom = safe.bottom - 8;
+        menu.style.maxWidth = Math.max(0, safe.width - 16) + 'px';
+        menu.style.maxHeight = Math.max(0, safe.height - 16) + 'px';
         const rect = bar.getBoundingClientRect();
-        const menuWidth = menu.offsetWidth;
-        const menuHeight = menu.offsetHeight;
+        const { width, height } = menu.getBoundingClientRect();
         const below = rect.bottom + 8;
-        const above = rect.top - menuHeight - 8;
-        let top = bar.classList.contains('hito-bottom') ? above : below;
-        if (top < 8 && below + menuHeight <= height - 8) top = below;
-        else if (top + menuHeight > height - 8 && above >= 8) top = above;
-        top = Math.max(8, Math.min(top, height - menuHeight - 8));
-        const preferredLeft = bar.classList.contains('hito-align-left') && rect.width < menuWidth
+        const above = rect.top - height - 8;
+        let top = placement.dataset.position === 'bottom' ? above : below;
+        if (top < minTop && below + height <= maxBottom) top = below;
+        else if (top + height > maxBottom && above >= minTop) top = above;
+        top = Math.max(minTop, Math.min(top, maxBottom - height));
+        const preferredLeft = placement.dataset.align === 'left' && rect.width < width
             ? rect.left
-            : rect.right - menuWidth;
-        const left = Math.max(8, Math.min(preferredLeft, width - menuWidth - 8));
+            : rect.right - width;
+        const left = Math.max(safe.left + 8, Math.min(preferredLeft, safe.right - width - 8));
         menu.style.left = (left - rect.left) + 'px';
         menu.style.top = (top - rect.top) + 'px';
     }
@@ -832,6 +985,8 @@
         let bar = root.getElementById('hito-bar');
         if (bar) return bar;
 
+        const placement = document.createElement('div');
+        placement.id = 'hito-placement';
         bar = document.createElement('div');
         bar.id = 'hito-bar';
         bar.innerHTML = '<button type="button" id="hito-quote" aria-label="换一句" aria-describedby="hito-content">' +
@@ -844,7 +999,8 @@
             '<button type="button" id="hito-hide" aria-label="本次访问隐藏一言"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.8 5.3A12 12 0 0 1 12 5c5 0 9 7 9 7a20 20 0 0 1-3 3.8M6.2 6.2C4.2 8 3 12 3 12s4 7 9 7a11 11 0 0 0 5-1.4"/></svg>本次隐藏</button></div>' +
             '<span id="hito-feedback" role="status" aria-live="polite"></span>';
         bar.title = '点击正文换句，右键打开设置；更多操作见 ⋯';
-        root.appendChild(bar);
+        placement.appendChild(bar);
+        root.appendChild(placement);
         renderQuote(bar);
 
         getUIElement('hito-quote').addEventListener('click', function () {
@@ -886,8 +1042,9 @@
     function removeBar() {
         closeActions(false);
         clearFeedbackTimer();
-        const bar = getUIElement('hito-bar');
-        if (bar) bar.remove();
+        stopLiquidWatch();
+        const placement = getUIElement('hito-placement');
+        if (placement) placement.remove();
     }
 
     /* ============================================================
@@ -1039,6 +1196,16 @@
                     </div>
 
                     <div class="hito-sp-row">
+                        <label class="hito-sp-label" for="hito-cfg-material">浮条材质</label>
+                        <div class="hito-sp-control">
+                            <select id="hito-cfg-material">
+                                <option value="frost" ${CONFIG.material==='frost'?'selected':''}>毛玻璃</option>
+                                <option value="liquid" ${CONFIG.material==='liquid'?'selected':''}>液态玻璃（自动适配）</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="hito-sp-row">
                         <div>
                             <label class="hito-sp-label" for="hito-cfg-fontSize">字号</label>
                         </div>
@@ -1058,7 +1225,7 @@
                         </div>
                     </div>
 
-                    <div class="hito-sp-row">
+                    <div class="hito-sp-row" data-frost-only>
                         <div>
                             <label class="hito-sp-label" for="hito-cfg-bgColor">背景色</label>
                         </div>
@@ -1069,7 +1236,7 @@
                         </div>
                     </div>
 
-                    <div class="hito-sp-row">
+                    <div class="hito-sp-row" data-frost-only>
                         <div>
                             <label class="hito-sp-label" for="hito-cfg-blur">毛玻璃模糊</label>
                         </div>
@@ -1190,6 +1357,12 @@
         });
 
         // ---- 数值标签与外观预览 ----
+        const material = getUIElement('hito-cfg-material');
+        const frostControls = overlay.querySelectorAll('[data-frost-only]');
+        function updateMaterialControls() {
+            frostControls.forEach(function (row) { row.hidden = material.value === 'liquid'; });
+        }
+        updateMaterialControls();
         const liveMap = {
             fontSize:  { suffix: 'px' },
             opacity:   { suffix: ''   },
@@ -1232,7 +1405,8 @@
                 e.preventDefault();
                 closeSettings();
             } else if (e.key === 'Tab') {
-                const controls = Array.from(overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'));
+                    const controls = Array.from(overlay.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)'))
+                        .filter(function (element) { return element.getClientRects().length; });
                 const first = controls[0];
                 const last = controls[controls.length - 1];
                 const active = root.activeElement;
@@ -1310,6 +1484,7 @@
                 categories: categoryInputs.filter(function (input) { return input.checked; }).map(function (input) { return input.dataset.category; }),
                 refreshInterval: number('hito-cfg-refresh'), position: newVal('hito-cfg-position'), align: newVal('hito-cfg-align'),
                 fontSize: number('hito-cfg-fontSize'), opacity: number('hito-cfg-opacity'),
+                material: material.value,
                 background: 'rgba(' + r + ',' + g + ',' + b + ',' + bgA + ')',
                 blur: number('hito-cfg-blur'), marginX: number('hito-cfg-marginX'), maxWidth: number('hito-cfg-maxWidth'),
                 showFrom: checked('hito-cfg-showFrom'), animation: checked('hito-cfg-animation'),
@@ -1344,9 +1519,10 @@
         }
 
         function updateAppearancePreview() {
+            updateMaterialControls();
             const merged = mergeSettingsDraft();
             appearancePreview = {};
-            ['fontSize', 'opacity', 'background', 'blur', 'marginX', 'maxWidth', 'position', 'align', 'theme', 'showFrom', 'animation'].forEach(function (key) {
+            ['fontSize', 'opacity', 'material', 'background', 'blur', 'marginX', 'maxWidth', 'position', 'align', 'theme', 'showFrom', 'animation'].forEach(function (key) {
                 appearancePreview[key] = merged[key];
             });
             applyVars();
@@ -1398,22 +1574,27 @@
      * ============================================================ */
     let siteMenuId = null;
     let siteMenuLabel = '';
-    function toggleCurrentSite() {
+    function toggleCurrentSite(targetAllowed) {
         const host = getCurrentHost();
         if (!host) return;
-        const allowed = !isSiteAllowed();
-        if (allowed === isSiteAllowed(CONFIG, true)) delete CONFIG.siteOverrides[host];
-        else CONFIG.siteOverrides[host] = allowed;
-        saveConfig(CONFIG);
+        CONFIG = loadConfig();
+        const currentlyAllowed = isSiteAllowed();
+        const allowed = typeof targetAllowed === 'boolean' ? targetAllowed : !currentlyAllowed;
+        if (allowed !== currentlyAllowed) {
+            if (allowed === isSiteAllowed(CONFIG, true)) delete CONFIG.siteOverrides[host];
+            else CONFIG.siteOverrides[host] = allowed;
+            saveConfig(CONFIG);
+        }
         applyConfigChange();
     }
 
     function refreshSiteMenu() {
         const canUpdate = typeof GM_unregisterMenuCommand === 'function';
-        const label = canUpdate ? '🌐 在当前站点' + (isSiteAllowed() ? '禁用' : '启用') : '🌐 切换当前站点启用状态';
+        const targetAllowed = canUpdate ? !isSiteAllowed() : undefined;
+        const label = canUpdate ? '🌐 在当前站点' + (targetAllowed ? '启用' : '禁用') : '🌐 切换当前站点启用状态';
         if (siteMenuLabel === label) return;
         if (siteMenuId !== null) GM_unregisterMenuCommand(siteMenuId);
-        siteMenuId = GM_registerMenuCommand(label, toggleCurrentSite);
+        siteMenuId = GM_registerMenuCommand(label, function () { toggleCurrentSite(targetAllowed); });
         siteMenuLabel = label;
     }
 
@@ -1427,6 +1608,7 @@
         applyConfigChange();
     });
     GM_registerMenuCommand('🔌 开关一言', function () {
+        CONFIG = loadConfig();
         CONFIG.enabled = !CONFIG.enabled;
         saveConfig(CONFIG);
         applyConfigChange();
@@ -1446,12 +1628,14 @@
     window.addEventListener('pagehide', function () {
         closeActions(false);
         cancelRequest();
+        stopLiquidWatch();
     });
     window.addEventListener('pageshow', handlePageState);
 
     if (systemTheme) {
-        if (typeof systemTheme.addEventListener === 'function') systemTheme.addEventListener('change', applyTheme);
-        else if (typeof systemTheme.addListener === 'function') systemTheme.addListener(applyTheme);
+        const updateSystemTheme = function () { applyTheme(); updateLiquidTone(); };
+        if (typeof systemTheme.addEventListener === 'function') systemTheme.addEventListener('change', updateSystemTheme);
+        else if (typeof systemTheme.addListener === 'function') systemTheme.addListener(updateSystemTheme);
     }
 
     if (typeof GM_addValueChangeListener === 'function') {

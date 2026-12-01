@@ -63,6 +63,10 @@
             get matches() { return state.dark; },
             addEventListener(type, callback) { if (type === 'change') state.themeListeners.add(callback); },
         } : nativeMatchMedia(query);
+        if (options.noRefraction) {
+            const supports = win.CSS.supports.bind(win.CSS);
+            win.CSS.supports = (...args) => args[0] === 'backdrop-filter' && args[1]?.startsWith('url(') ? false : supports(...args);
+        }
         Object.defineProperty(doc, 'hidden', { configurable: true, get: () => state.hidden });
         Object.defineProperty(doc, 'fullscreenElement', { configurable: true, get: () => state.fullscreen });
         const add = doc.addEventListener.bind(doc);
@@ -97,7 +101,7 @@
             label: prefix => menu(prefix).label,
             advance(ms = 1000) { state.now += ms; },
             fireTimer() {
-                const [id, timer] = [...state.timers][0] || [];
+                const [id, timer] = [...state.timers].sort((a, b) => a[1].at - b[1].at)[0] || [];
                 assert(timer, 'No scheduled timer');
                 state.timers.delete(id);
                 state.now = Math.max(state.now, timer.at);
@@ -172,6 +176,38 @@
         f.ui('hito-btn-resetHost').click();
         f.ui('hito-btn-save').click();
         equal(f.state.config.siteOverrides, {});
+        assert(!f.ui('hito-bar'));
+    });
+
+    await test('site menu honors its displayed action even when the stored configuration changed silently', async () => {
+        const f = await fixture({ refreshInterval: 0 }); f.respond();
+        const host = f.win.location.hostname;
+        assert(f.label('🌐').endsWith('禁用'));
+        f.state.config = { refreshInterval: 0, theme: 'dark', siteMode: 'blacklist', siteList: host, siteOverrides: { 'other.test': true } };
+        f.menu('🌐');
+        equal(f.state.writes, 0, 'A site already disabled in storage should stay disabled without a write');
+        assert(!f.ui('hito-bar') && f.label('🌐').endsWith('启用'));
+
+        f.state.config = { refreshInterval: 0, fontSize: 22, siteMode: 'whitelist', siteList: 'other.test', siteOverrides: { 'other.test': false } };
+        f.menu('🌐');
+        equal(f.state.config.siteOverrides, { 'other.test': false, [host]: true });
+        equal([f.state.writes, f.state.config.siteMode, f.state.config.siteList, f.state.config.fontSize], [1, 'whitelist', 'other.test', 22]);
+        assert(f.ui('hito-bar') && f.label('🌐').endsWith('禁用'));
+    });
+
+    await test('global and generic site toggles invert the latest saved state without overwriting other settings', async () => {
+        const f = await fixture({ refreshInterval: 0 }, { noOptionalApis: true }); f.respond();
+        const host = f.win.location.hostname;
+        f.state.config = { enabled: false, refreshInterval: 0, fontSize: 23, siteOverrides: { [host]: false, 'other.test': true } };
+        f.menu('🔌');
+        equal([f.state.config.enabled, f.state.config.fontSize, f.state.writes], [true, 23, 1]);
+        equal(f.state.config.siteOverrides, { [host]: false, 'other.test': true });
+        assert(!f.ui('hito-bar'));
+
+        f.state.config = { ...f.state.config, fontSize: 26, siteMode: 'whitelist', siteList: '*', siteOverrides: { 'other.test': false } };
+        f.menu('🌐');
+        equal(f.state.config.siteOverrides, { 'other.test': false, [host]: false });
+        equal([f.state.config.fontSize, f.state.config.siteMode, f.state.config.siteList, f.state.writes], [26, 'whitelist', '*', 2]);
         assert(!f.ui('hito-bar'));
     });
 
@@ -281,7 +317,7 @@
         assert(f.ui('hito-bar'), 'Local notification should be ignored');
         f.sync({ fontSize: 22, position: 'bottom', refreshInterval: 0 });
         equal(f.ui('hito-bar').style.getPropertyValue('--hito-fs'), '22px');
-        assert(f.ui('hito-bar').classList.contains('hito-bottom'));
+        equal(f.ui('hito-placement').dataset.position, 'bottom');
         equal(f.state.timers.size, 0); equal(f.state.requests.length, 1); equal(f.state.writes, 0);
         f.sync({ enabled: false }); assert(!f.ui('hito-bar'));
         f.sync({ enabled: true }); assert(f.ui('hito-bar')); equal(f.state.requests.length, 1);
@@ -366,15 +402,42 @@
     await test('429 Retry-After suppresses manual and timer requests until cooldown expires', async () => {
         const f = await fixture();
         f.respond(0, {}, 429, 'Retry-After: 120\r\n');
-        f.menu('🔄');
-        for (const [id, timer] of [...f.state.timers]) { f.state.timers.delete(id); timer.callback(); }
+        f.menu('🔄'); f.fireTimer();
         equal(f.state.requests.length, 1);
         f.menu('🔌'); f.menu('🔌');
-        assert(f.ui('hito-bar').textContent.includes('秒后重试'), 'Re-enabling during cooldown should explain the delay');
+        assert(f.ui('hito-feedback').textContent.includes('秒后重试'), 'Re-enabling during cooldown should explain the delay');
+        f.fireTimer();
         equal(f.state.requests.length, 1);
-        f.advance(120001); f.menu('🔄'); equal(f.state.requests.length, 2);
+        f.fireTimer(); equal(f.state.requests.length, 2);
+        equal(f.state.requests[1].at - f.state.requests[0].at, 120000);
         f.respond();
         assert(f.ui('hito-bar').textContent.includes('山高水长'));
+    });
+
+    await test('rate-limit countdown expires without changing quote or tooltip or scheduling a retry at zero interval', async () => {
+        for (const withQuote of [false, true]) {
+            const f = await fixture({ refreshInterval: 0 });
+            if (withQuote) { f.respond(); f.advance(); f.menu('🔄'); }
+            const seconds = withQuote ? 1 : 120;
+            f.respond(f.state.requests.length - 1, {}, 429, 'Retry-After: ' + seconds);
+            const content = f.ui('hito-content').textContent;
+            const title = f.ui('hito-bar').title;
+            assert(content.includes(withQuote ? '山高水长' : '上次请求'));
+            f.advance(800);
+            const count = f.state.requests.length;
+            f.menu('🔄');
+            assert(f.ui('hito-feedback').textContent.includes('秒后重试'));
+            equal(f.ui('hito-bar').title, title, 'The countdown must never replace the tooltip');
+            equal([...f.state.timers.values()].map(timer => timer.ms), [withQuote ? 200 : 2500]);
+            f.fireTimer();
+            equal(f.ui('hito-feedback').textContent, '');
+            equal(f.ui('hito-content').textContent, content);
+            equal(f.ui('hito-bar').title, title);
+            equal([f.state.requests.length, f.state.timers.size], [count, 0]);
+            f.advance(seconds * 1000);
+            f.menu('🔄'); equal(f.state.requests.length, count + 1);
+            f.respond(); equal(f.state.timers.size, 0);
+        }
     });
 
     await test('HTML from API is escaped; loading preserves previous content', async () => {
@@ -486,6 +549,7 @@
             equal([...f.state.timers.values()][0].ms, expected);
             const count = f.state.requests.length;
             f.menu('🔄'); equal(f.state.requests.length, count);
+            f.fireTimer(); equal(f.state.requests.length, count);
             f.fireTimer(); equal(f.state.requests.length, count + 1);
             equal(f.state.timers.size, 0, 'No timer should run during an active request');
         }
@@ -697,6 +761,8 @@
         f.win.dispatchEvent(new f.win.Event('pageshow'));
         f.win.dispatchEvent(new f.win.Event('pageshow'));
         assert(f.ui('hito-content').textContent.includes('请求失败'));
+        f.fireTimer();
+        equal(f.ui('hito-feedback').textContent, '');
         equal(f.state.timers.size, 0);
         equal(f.win.__internals.requestState().failureCount, 1);
     });
@@ -734,6 +800,70 @@
         equal(f.win.__internals.validateConfig({ theme: 'invalid' }).theme, 'system');
     });
 
+    await test('material previews, cancels and saves without losing legacy frosted appearance', async () => {
+        const legacy = { refreshInterval: 0, background: 'rgba(22,43,85,0.625)', blur: 12.5 };
+        const f = await fixture(legacy); f.respond(); f.menu('⚙');
+        const bar = f.ui('hito-bar');
+        const styles = () => {
+            const css = f.win.getComputedStyle(bar);
+            return [css.backgroundColor, css.backdropFilter];
+        };
+        const initialStyles = styles();
+        const select = value => {
+            const field = f.ui('hito-cfg-material');
+            field.value = value;
+            field.dispatchEvent(new f.win.Event('change', { bubbles: true }));
+        };
+        equal([f.ui('hito-cfg-material').value, bar.dataset.material, f.state.writes], ['frost', 'frost', 0]);
+        assert(!f.ui('hito-liquid-filter'), 'Frosted mode should not create a refraction filter');
+        equal(f.win.__internals.validateConfig({ material: 'other' }).material, 'frost');
+        select('liquid');
+        equal([bar.dataset.material, f.state.writes], ['liquid', 0]);
+        assert(!f.ui('hito-cfg-bgColor').getClientRects().length && !f.ui('hito-cfg-blur').getClientRects().length);
+        f.ui('hito-btn-cancel').click();
+        equal([bar.dataset.material, ...styles()], ['frost', ...initialStyles]);
+        f.menu('⚙'); select('liquid'); f.ui('hito-btn-save').click();
+        equal([f.state.config.material, f.state.config.background, f.state.config.blur, f.state.writes, f.state.requests.length], ['liquid', legacy.background, legacy.blur, 1, 1]);
+        const reopened = await fixture(f.state.config);
+        equal(reopened.ui('hito-bar').dataset.material, 'liquid');
+    });
+
+    await test('liquid glass follows the webpage through live theme and body changes and keeps white text', async () => {
+        const f = await fixture({ refreshInterval: 0, material: 'liquid', theme: 'dark', background: 'rgba(255,255,255,1)' });
+        f.respond();
+        const bar = f.ui('hito-bar');
+        const nextPaint = async () => { await tick(); await new Promise(resolve => f.win.requestAnimationFrame(resolve)); };
+        const hasTone = (tone, shade) => {
+            const css = f.win.getComputedStyle(bar);
+            equal([bar.dataset.pageTone, Number(css.getPropertyValue('--hito-glass-center')), css.color], [tone, shade, 'rgb(255, 255, 255)']);
+        };
+        hasTone('light', .66);
+        f.doc.body.style.backgroundColor = '#191c24';
+        await nextPaint(); hasTone('dark', .35);
+        f.doc.body.style.backgroundImage = 'linear-gradient(white, black)';
+        await nextPaint(); hasTone('light', .66);
+        const newBody = f.doc.createElement('body');
+        newBody.style.backgroundColor = 'transparent';
+        f.doc.documentElement.style.cssText = 'background:#181a22;color-scheme:dark';
+        f.doc.body.replaceWith(newBody);
+        await nextPaint(); hasTone('dark', .35);
+        newBody.style.backgroundColor = '#f1efed';
+        await nextPaint(); hasTone('light', .66);
+        f.visibility(true); assert(!bar.hasAttribute('data-refraction'));
+        newBody.style.backgroundColor = '#1a1d25';
+        f.visibility(false); hasTone('dark', .35);
+        equal([f.state.requests.length, f.state.writes, f.state.errors.length], [1, 0, 0]);
+    });
+
+    await test('liquid glass keeps tint and blur when background SVG filters are unavailable', async () => {
+        const f = await fixture({ material: 'liquid', background: 'rgba(255,255,255,1)' }, { noRefraction: true });
+        const bar = f.ui('hito-bar');
+        const css = f.win.getComputedStyle(bar);
+        assert(!bar.hasAttribute('data-refraction') && !f.ui('hito-liquid-filter'));
+        equal([bar.dataset.material, bar.dataset.pageTone, css.backdropFilter, css.color], ['liquid', 'light', 'blur(1.5px)', 'rgb(255, 255, 255)']);
+        assert(css.backgroundImage.includes('linear-gradient'));
+    });
+
     await test('appearance preview cancels to the latest remote configuration without writing', async () => {
         const f = await fixture(); f.respond(); f.menu('⚙');
         const font = f.ui('hito-cfg-fontSize'); font.value = '21';
@@ -741,7 +871,7 @@
         equal(f.ui('hito-bar').style.getPropertyValue('--hito-fs'), '21px');
         f.sync({ fontSize: 22, position: 'bottom', theme: 'dark' });
         equal(f.ui('hito-bar').style.getPropertyValue('--hito-fs'), '21px');
-        assert(f.ui('hito-bar').classList.contains('hito-bottom'));
+        equal(f.ui('hito-placement').dataset.position, 'bottom');
         equal(f.root().host.dataset.theme, 'dark');
         f.ui('hito-btn-cancel').click();
         equal(f.ui('hito-bar').style.getPropertyValue('--hito-fs'), '22px');
@@ -804,10 +934,10 @@
         for (const value of ['left', 'right']) {
             align.value = value;
             align.dispatchEvent(new f.win.Event('change', { bubbles: true }));
-            assert(f.ui('hito-bar').classList.contains('hito-align-' + value));
+            equal(f.ui('hito-placement').dataset.align, value);
         }
         f.ui('hito-btn-cancel').click();
-        assert(f.ui('hito-bar').classList.contains('hito-align-center'));
+        equal(f.ui('hito-placement').dataset.align, 'center');
         for (const value of ['left', 'right']) {
             f.sync({ align: value, position: 'top', maxWidth: 90 });
             f.ui('hito-more').click();
@@ -818,6 +948,45 @@
             if (value === 'left') equal(Math.round(menu.left), Math.round(bar.left), 'Left-aligned short quote should align menu left edge');
             f.ui('hito-more').click();
         }
+    });
+
+    await test('asymmetric safe insets contain wide quotes and actions, and large margins recover after resizing', async () => {
+        const f = await fixture({ refreshInterval: 0, maxWidth: 100, animation: false });
+        f.frame.style.cssText = 'width:844px;height:390px;border:0';
+        const placement = f.ui('hito-placement');
+        placement.style.setProperty('--hito-safe-insets', '23px 59px 21px 0px');
+        f.respond(0, { hitokoto: '长风破浪会有时，直挂云帆济沧海。'.repeat(8) });
+        const safeRect = () => placement.getBoundingClientRect();
+        const barRect = () => f.ui('hito-bar').getBoundingClientRect();
+        const near = (actual, expected) => Math.abs(actual - expected) < 1;
+        const contains = (safe, rect, inset = 0) => rect.left >= safe.left + inset - .5 && rect.right <= safe.right - inset + .5 &&
+            rect.top >= safe.top + inset - .5 && rect.bottom <= safe.bottom - inset + .5;
+        const safe = safeRect();
+        equal([safe.left, safe.top, safe.right, safe.bottom], [0, 23, 785, 369]);
+        assert(near(barRect().width, safe.width - 32), 'Wide quote should use the available safe width');
+        assert(near(barRect().left + barRect().width / 2, safe.left + safe.width / 2), 'Quote must center in the safe area');
+
+        for (const position of ['top', 'bottom']) {
+            f.frame.style.height = '390px';
+            f.sync({ ...f.state.config, position, marginX: 500 });
+            const gap = (s, r) => position === 'top' ? r.top - s.top : s.bottom - r.bottom;
+            const bar = barRect();
+            assert(contains(safe, bar) && near(gap(safe, bar), safe.height - bar.height), '500px margin clipped the ' + position + ' quote');
+            f.ui('hito-more').click();
+            const menu = f.ui('hito-actions');
+            const actions = menu.getBoundingClientRect();
+            assert(!menu.hidden && contains(safe, actions, 8), 'Menu crossed the safe edge');
+            assert(position === 'top' ? actions.bottom <= bar.top : actions.top >= bar.bottom, 'Menu did not open on the available side');
+            f.ui('hito-more').click();
+            f.frame.style.height = '700px';
+            assert(near(gap(safeRect(), barRect()), 500), 'Saved margin should return when it fits');
+            equal([f.state.config.marginX, f.state.writes], [500, 0]);
+        }
+
+        f.frame.style.height = '390px';
+        f.sync({ ...f.state.config, maxWidth: 20, fontSize: 48 });
+        const quote = f.ui('hito-quote');
+        assert(contains(safe, barRect()) && quote.scrollHeight > quote.clientHeight, 'Tall text should scroll inside the safe area');
     });
 
     await test('light bar backgrounds switch to dark text and revert on dark or transparent backgrounds', async () => {

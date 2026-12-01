@@ -172,6 +172,14 @@ try {
   await evaluate('window.__preview.theme(true)'); await delay(250);
   await capture('desktop-settings-dark');
   await evaluate('window.__preview.ui("hito-btn-cancel").click()');
+  await evaluate('window.__preview.sync({ ...window.__preview.state.config, position: "top", align: "left", background: "rgba(255,255,255,0.85)" })');
+  await delay(200);
+  await capture('desktop-bar-left-light');
+  await evaluate('window.__preview.sync({ ...window.__preview.state.config, position: "top", align: "right", background: "rgba(0,0,0,0.55)" })');
+  await delay(200);
+  await capture('desktop-bar-right-dark');
+  await evaluate('window.__preview.sync({ ...window.__preview.state.config, position: "top", align: "center", background: "rgba(0,0,0,0.55)" })');
+  await delay(200);
   await send('Page.bringToFront');
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 20, y: 250 });
   await browserCheck('desktop actions stay hidden until hovering or focusing the quote', async () => {
@@ -284,6 +292,96 @@ try {
     if (!hidden) throw new Error('Userscript UI remains visible when printing.');
   });
   await send('Emulation.setEmulatedMedia', { media: '', features: [] });
+  await browserCheck('liquid glass refracts the live backdrop near the edge and keeps the action menu reachable', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 720, height: 224, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await evaluate('window.__showPreview(false)');
+    const clip = await evaluate(`(() => {
+      const f = window.__preview;
+      f.frame.style.cssText = 'width:720px;height:224px;border:0;display:block';
+      f.ui('hito-btn-cancel').click();
+      f.doc.body.style.backgroundColor = '#182739';
+      f.doc.getElementById('page-text').remove();
+      const art = f.doc.createElement('section');
+      art.id = 'glass-fixture-art';
+      art.style.cssText = 'position:fixed;inset:0;pointer-events:none;background:' +
+        'repeating-linear-gradient(0deg,transparent 0 8px,rgba(200,238,255,.50) 8px 10px),' +
+        'repeating-linear-gradient(124deg,transparent 0 44px,rgba(206,238,255,.21) 44px 46px),' +
+        'linear-gradient(116deg,#0d1d34,#166477 44%,#3e5288 73%,#162c51)';
+      f.doc.body.appendChild(art);
+      f.sync({ ...f.state.config, material: 'liquid', marginX: 52, animation: false });
+      const r = f.ui('hito-bar').getBoundingClientRect(), frame = f.frame.getBoundingClientRect();
+      return { x: Math.round(frame.left+r.left), y: Math.round(frame.top+r.top), width: Math.floor(r.width), height: Math.floor(r.height), scale: 1 };
+    })()`);
+    const painted = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await delay(150);
+    await painted();
+    await capture('desktop-liquid-dark');
+    const screenshot = async () => (await send('Page.captureScreenshot', { format: 'png', clip })).data;
+    const refracted = await screenshot();
+    const normalScale = await evaluate(`(() => {
+      const effect = window.__preview.ui('hito-liquid-filter').querySelector('feDisplacementMap');
+      const scale = effect.getAttribute('scale');
+      effect.setAttribute('scale', '0');
+      return scale;
+    })()`);
+    await painted();
+    const flat = await screenshot();
+    const change = await evaluate(`(async () => {
+      async function rgba(data) {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height);
+      }
+      const [a,b] = await Promise.all([rgba(${JSON.stringify(refracted)}),rgba(${JSON.stringify(flat)})]);
+      function mean(yStart,yEnd) {
+        let total = 0, count = 0;
+        for (let y = yStart; y < yEnd; y++) for (let x = 28; x < a.width - 28; x++) {
+          const i = 4 * (y*a.width+x);
+          for (let c = 0; c < 3; c++) { total += Math.abs(a.data[i+c] - b.data[i+c]); count++; }
+        }
+        return total / count;
+      }
+      return { edge: mean(2, 10), center: mean(23, a.height - 23) };
+    })()`);
+    if (!(change.edge > 1 && change.edge > change.center * 2)) throw new Error(`Expected local refraction, got ${JSON.stringify(change)}`);
+    await evaluate(`(() => {
+      const f = window.__preview;
+      f.ui('hito-liquid-filter').querySelector('feDisplacementMap').setAttribute('scale',${JSON.stringify(normalScale)});
+      f.doc.body.style.backgroundColor = '#f4efe9';
+      f.doc.getElementById('glass-fixture-art').style.background =
+        'repeating-linear-gradient(0deg,transparent 0 8px,rgba(255,255,255,.55) 8px 10px),' +
+        'repeating-linear-gradient(124deg,transparent 0 44px,rgba(255,255,255,.24) 44px 46px),' +
+        'linear-gradient(116deg,#e5d9f0,#eab8a6 44%,#c8d9ee 73%,#eed8c3)';
+    })()`);
+    await painted();
+    if (!await evaluate(`window.__preview.ui('hito-bar').dataset.pageTone === 'light'`)) throw new Error('The live backdrop did not switch to light mode.');
+    await capture('desktop-liquid-light');
+    await mouseClick('hito-more');
+    if (!await evaluate(`!window.__preview.ui('hito-actions').hidden`)) throw new Error('Could not open the liquid bar menu.');
+    await mouseClick('hito-settings');
+    if (!await evaluate(`!!window.__preview.ui('hito-cfg-material')`)) throw new Error('The filter clipped the actions outside the quote bar.');
+    await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 1, mobile: true });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await evaluate(`(() => {
+      const f = window.__preview;
+      f.frame.style.width = '320px'; f.frame.style.height = '568px';
+      f.ui('hito-btn-cancel').click();
+    })()`);
+    await painted();
+    const fits = await evaluate(`(() => {
+      const f = window.__preview, bar = f.ui('hito-bar'), r = bar.getBoundingClientRect();
+      return bar.dataset.material === 'liquid' && r.left >= 15 && r.right <= f.win.innerWidth - 15 &&
+        f.ui('hito-more').offsetWidth >= 44 && f.ui('hito-quote').scrollWidth <= f.ui('hito-quote').clientWidth;
+    })()`);
+    if (!fits) throw new Error('Liquid appearance clips the quote or touch affordance at 320px.');
+    await capture('mobile-liquid-320', true);
+  });
   await writeFile(join(output, 'results.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(`${result.passed}/${result.tests.length} browser tests passed`);
   for (const test of result.tests) console.log(`${test.ok ? 'PASS' : 'FAIL'} ${test.name}${test.error ? `\n  ${test.error}` : ''}`);
